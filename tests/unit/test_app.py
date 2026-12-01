@@ -111,6 +111,16 @@ def test_page_is_a_single_screen_with_two_uploaders_side_by_side():
     assert all(b.disabled for b in check_button(at)) and len(check_button(at)) == 1
 
 
+def test_page_style_follows_streamlit_skill():
+    """守るもの: 他の DXF 系プロジェクトと同じ見た目（streamlit スキル §11）。日本語の文字だけを 94% に縮める CSS
+    （AppMixedFont。見出し・本文のフォントを差し替える）を入れ、「ℹ️ プログラム説明」の開閉枠を置く。
+    以前は CSS が無く、Cable-checker だけ見出しなどの文字の見え方が他のプロジェクトと違っていた。"""
+    at = AppTest.from_file(APP, default_timeout=30).run()
+    styles = [m.value for m in at.markdown if '<style>' in m.value]
+    assert any('font-family: "AppMixedFont"' in v and 'size-adjust: 94%' in v and '.stApp h1' in v for v in styles)
+    assert [e.label for e in at.expander] == ['ℹ️ プログラム説明']
+
+
 @pytest.mark.parametrize('key', [U405, U393])
 def test_non_target_files_are_ignored_and_dwg_gets_a_warning_in_each_set(key):
     """守るもの: 図番形式でないファイルは無視（件数を出す）、DWG は読めないので名指しで警告。有効0件ならボタンは無効のまま。"""

@@ -92,3 +92,54 @@ def test_consistency_is_the_only_entrance_to_the_checks():
     for module in ('consistency_output', 'cable_focus', 'cable_preview', 'legend', 'highlights', 'drawing_analysis', 'patterns'):
         used = {m for m in imports(module)[0] if m.startswith('checks.')}
         assert used <= {'checks.items'}, (module, used)
+
+
+# ---------------------------------------------------------------- 段階2: 出力からの判定の分離・schematic パッケージ
+
+SCHEMATIC = ['schematic.geometry', 'schematic.labels', 'schematic.cable_symbols', 'schematic.terminals', 'schematic.devices', 'schematic.reader']
+SCHEMATIC_ALLOWED = {                                   # 各モジュールが import してよい兄弟（上から下の一方向）
+    'schematic.geometry': set(),
+    'schematic.labels': {'schematic.geometry'},
+    'schematic.cable_symbols': {'schematic.geometry'},
+    'schematic.terminals': {'schematic.geometry'},
+    'schematic.devices': {'schematic.geometry', 'schematic.terminals'},
+    'schematic.reader': set(SCHEMATIC) - {'schematic.reader'},
+}
+
+
+def test_schematic_package_layers():
+    """守るもの: `schematic/` の向き（geometry が最下層で兄弟を import しない。labels・cable_symbols・terminals は geometry だけ。devices は terminals まで。reader が最上位）。
+    model の他のモジュール（照合・出力・viewer）は読み取りの内部に入らず、読み取りも照合・出力・viewer に依存しない。"""
+    outside = {'consistency', 'highlights', 'consistency_output', 'cable_focus', 'cable_preview', 'legend', 'drawing_analysis', 'drawing_index', 'cable_drawings', 'patterns', *CHECKS}
+    for module in SCHEMATIC:
+        mods = imports(module)[0]
+        siblings = {m for m in mods if m.startswith('schematic.')}
+        assert siblings <= SCHEMATIC_ALLOWED[module], (module, siblings - SCHEMATIC_ALLOWED[module])
+        assert not (mods & outside), (module, mods & outside)
+
+
+def test_only_the_schematic_package_entrance_is_used_from_outside():
+    """守るもの: `schematic` の外から使うのはパッケージの入口（`from .schematic import analyze_schematic`）だけで、内部のモジュール（`schematic.geometry` など）を直接 import しない。"""
+    for module in os.listdir(MODEL):
+        if not module.endswith('.py'):
+            continue
+        mods = imports(module[:-3])[0]
+        assert not {m for m in mods if m.startswith('schematic.')}, module
+
+
+def test_output_judgments_live_outside_consistency_output():
+    """守るもの: 図面一覧の判定（`drawing_index`）とケーブル記載図面の判定（`cable_drawings`）は、表・色・Excel を作る `consistency_output` や
+    照合・viewer に依存しない。`consistency_output` は判定の関数を自分で定義しない。"""
+    pure = ('consistency', 'consistency_output', 'highlights', 'cable_preview', 'cable_focus', 'legend', 'schematic', *CHECKS)
+    for module in ('drawing_index', 'cable_drawings'):
+        mods = imports(module)[0]
+        assert not (mods & set(pure)), (module, mods & set(pure))
+        tree = ast.parse(open(os.path.join(MODEL, module + '.py'), encoding='utf-8').read())
+        external = {a.name.split('.')[0] for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+        external |= {n.module.split('.')[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.level == 0 and n.module}
+        assert not (external & {'pandas', 'streamlit'}), (module, external)
+    out_tree = ast.parse(open(os.path.join(MODEL, 'consistency_output.py'), encoding='utf-8').read())
+    defined = {n.name for n in out_tree.body if isinstance(n, ast.FunctionDef)}
+    judgments = {'index_misspellings', 'index_cable_counts', 'index_rows', 'cable_defects', 'cable_remarks', 'cable_drawing_rows', 'defect_column',
+                 '_kind_from_title', '_index_cable_counts', '_wno_cables', '_defect_column'}
+    assert not (defined & judgments), defined & judgments

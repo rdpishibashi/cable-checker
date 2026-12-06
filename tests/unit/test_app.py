@@ -205,7 +205,7 @@ def test_cable_drawings_sheet_shows_the_color_note_under_the_sheet_select_and_on
     at = run_app([(SCH_NAME, dxf_bytes(tmp_path, ['W No.M39001']))], filler_393(tmp_path))
     run_check_click(at)
     assert not at.error
-    note = '　'.join(CABLE_DRAWINGS_COLOR_NOTE)                                                   # 2つの説明は改行せず1つの caption に続ける
+    note = '  \n'.join(CABLE_DRAWINGS_COLOR_NOTE)                                                  # 2つの説明は別の行（1つの caption の中の改行。段落の隙間は空けない）
     assert note not in values(at.caption)                                                         # 既定のシート（図面一覧）では出ない
     at.selectbox(key='preview_sheet_check').select('ケーブル記載図面').run()
     assert note in values(at.caption) and values(at.caption).count(note) == 1

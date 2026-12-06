@@ -172,7 +172,7 @@ def _render_check_preview(result, include_details):
     with st.expander("分析結果プレビュー", expanded=st.session_state.get(open_key, False)):
         sheet = st.selectbox("シートを選択", names, key=key, on_change=mark_expanded, width=sheet_select_width(names))
         if sheet == CABLE_DRAWINGS_SHEET:
-            st.caption('　'.join(CABLE_DRAWINGS_COLOR_NOTE))              # 色の意味（Excel の色と同じ）。2つの説明は改行せず1つの段落に続ける
+            st.caption('  \n'.join(CABLE_DRAWINGS_COLOR_NOTE))                # 色の意味（Excel の色と同じ）。2つの説明は別の行にし、段落の隙間は空けない（1つの caption の中の改行）
         frame, cable_rows = sheets[sheet]
         widths, table_width = column_widths(frame)
         column_config = {col: st.column_config.Column(width=px) for col, px in widths.items()}

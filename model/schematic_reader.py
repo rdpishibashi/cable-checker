@@ -30,6 +30,7 @@ WNO = re.compile(r'(?<![0-9A-Z])W\s*NO\.?\s*(' + CABLE_BODY + r')(?![0-9A-Z])', 
 BARE = re.compile(CABLE_BODY)
 EPS = 0.05
 NEAR_LABEL_DIST = 50.0     # 機器符号のラベルから「近傍」とみなす距離（試作の決定: 30 では足りず、80 は遠すぎる）
+NEAR_TEXT_RADIUS = 100.0   # 端末が読めないとき、ケーブル記号の中心からこの半径内に同じ文字があれば示す（ユーザー決定 2026-12-06）
 
 
 @dataclass
@@ -97,6 +98,7 @@ class Geo:
     curves: list = field(default_factory=list)
     leaders: list = field(default_factory=list)   # [(頂点列, src)]
     error: str = ''
+    tcircles: list = None                          # 端子の大きさの円（`_terminal_circles` が初回に作る）
 
 
 # ---------------------------------------------------------------- 収集
@@ -733,7 +735,7 @@ def axis_rects(g, min_size=2.0, max_size=80.0):
 
 
 NARROW_MAX = 15.0      # 細長い枠の短辺の上限
-NARROW_LONG_MAX = 350.0  # 細長い枠の長辺の上限
+NARROW_LONG_MAX = 400.0  # 細長い枠の長辺の上限（EE6889-635-01A の CND1・CNSEN4 は 幅 9 × 長さ 386。実データの細長い枠は最長 386）
 
 
 def narrow_rects(g, min_size=2.0, short_max=NARROW_MAX, long_max=NARROW_LONG_MAX, plain_max=60.0):
@@ -755,8 +757,22 @@ def narrow_rects(g, min_size=2.0, short_max=NARROW_MAX, long_max=NARROW_LONG_MAX
 MIN_CHAIN_LENGTH = 0.5
 
 
+def _terminal_circles(g):
+    """端子の大きさ（直径 `TERMINAL_CIRCLE_MIN`〜`TERMINAL_CIRCLE_MAX`）の CIRCLE の一覧（図面ごとに一度だけ作る）。"""
+    if g.tcircles is None:
+        g.tcircles = [c for c in g.curves if c.kind == 'CIRCLE' and TERMINAL_CIRCLE_MIN <= c.size[0] <= TERMINAL_CIRCLE_MAX]
+    return g.tcircles
+
+
+def _on_terminal_circle(g, P, tol=0.3):
+    return any(abs(math.dist(P, c.center) - c.size[0] / 2) < tol for c in _terminal_circles(g))
+
+
 def trace_wire(g, grid, k, start_pt=None, max_steps=60):
     """芯線 k を両方向に端点でつながる線分でたどり、両端点と経路を返す。分岐点で止める。
+
+    **端子の円（直径 1.9〜4.2）の縁に着いたら止める**（理由 `'circle'`）。端子の円 `⊘` は縁から外へ斜線が伸びる記号で（EE6892-610-01B の
+    DC PS1 の OUTPUT）、止めないと斜線に乗り移り、端末（円・名前・ピン）が読めない。
 
     Returns: [(端点, 止まった理由, 経路の線分番号)] × 2
     """
@@ -767,6 +783,9 @@ def trace_wire(g, grid, k, start_pt=None, max_steps=60):
         used = {k}
         reason = 'end'
         for _ in range(max_steps):
+            if _on_terminal_circle(g, cur):
+                reason = 'circle'
+                break
             nxt = []
             for j in grid.near(cur, 0.2):
                 if j in used:
@@ -1400,6 +1419,17 @@ def _loop_ends(g, grid, device_rects, regions, rects, narrow, traces, path_all, 
     return {side: infos[0], other: infos[1]}
 
 
+def near_texts(g, centers, radius=NEAR_TEXT_RADIUS):
+    """centers（ケーブル記号の中心の一覧。複数あれば最も近いもの）から radius 以内にある図面の文字。
+    Returns: [{'text': 文字, 'anchor': 文字の基準点, 'dist': 中心からの距離}]（近い順）。端末が読めないセルの手がかり（`consistency` が一覧表の値と比べる）。"""
+    out = []
+    for t in g.txts:
+        d = min((math.dist((t.cx, t.cy), c) for c in centers), default=None)
+        if d is not None and d <= radius:
+            out.append({'text': t.s, 'anchor': t.ref, 'dist': d})
+    return sorted(out, key=lambda x: x['dist'])
+
+
 def analyze_schematic(path, name, title=None, doc=None):
     """1枚の展開接続図を読み、ケーブル番号の出現ごとの芯線と両端の事実を返す。
 
@@ -1410,7 +1440,7 @@ def analyze_schematic(path, name, title=None, doc=None):
         {'title': タイトル, 'error': 読めなかった理由（無ければ ''）, 'no_text': 文字が1つも無い,
          'region_error': 領域抽出の失敗理由（無ければ ''）,
          'refs': [{'pattern': '-405-08', 'text': 'to POWER LINE (-405-08)'}]（図中の「(-xxx-xx…)」＝他の図面への参照）,
-         'occurrences': [{'cable', 'remark', 'how', 'wires': [{'labels': [...], 'ends': {'-': END, '+': END}}]}]}
+         'occurrences': [{'cable', 'remark', 'how', 'wires': [{'labels': [...], 'ends': {'-': END, '+': END}}], '_near_texts': [...]}]}
         `how`: ellipse（楕円）・capsule（長円）・via-line（シールドや円筒の側面の線経由）・single（1本の線）・
         beside（引出線なしで円筒の横に置いたラベル）・none（引出線が見つからない）。
         `ends` のキーは、記号の中心から見て負の側が '-'、正の側が '+'（端が片側にしか無ければ1つだけ）。
@@ -1505,7 +1535,8 @@ def analyze_schematic(path, name, title=None, doc=None):
                     shield = find_shield(g, grid, sym['box'])
                     if shield:
                         break
+        centers = [((s['box'][0] + s['box'][2]) / 2, (s['box'][1] + s['box'][3]) / 2) for s in sym_shapes] or [(lab['txt'].cx, lab['txt'].cy)]
         out['occurrences'].append({'cable': lab['cable'], 'remark': lab['remark'], 'how': how, 'wires': wires,
-                                   '_label_ref': lab['txt'].ref, '_leader': leader, '_symbols': sym_shapes, '_shield': shield,
+                                   '_near_texts': near_texts(g, centers), '_label_ref': lab['txt'].ref, '_leader': leader, '_symbols': sym_shapes, '_shield': shield,
                                    '_remark_ref': ((lab['remark_txt'].s.split('\n')[0], lab['remark_txt'].ref) if lab.get('remark_txt') else None)})
     return out

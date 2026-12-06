@@ -204,11 +204,18 @@ def test_tall_narrow_connector_frames_are_terminals_with_pins_and_names(tmp_path
         assert (ends['+']['kind'], ends['+']['name'], ends['+']['pin']) == ('box', 'CN2', pin)
 
 
-def test_connector_frame_up_to_350_long_is_a_terminal(tmp_path):
-    """守るもの: 37 ピンのコネクタのように、高さ 300 を超える細長い枠（幅 9 × 高さ 311）も端末として読める（上限は 350。
-    以前は 250 で、実図面 EE6892-611-01B の M65235 〈S-CNRFA・EXT.CONT。高さ 323〉の両端が読めなかった）。"""
-    wires = by_label(occurrence(read(build_tall(tmp_path, bottom=-300))))
+@pytest.mark.parametrize('bottom', [-300, -375])
+def test_connector_frame_up_to_400_long_is_a_terminal(tmp_path, bottom):
+    """守るもの: 37 ピンのコネクタのように、高さ 300 を超える細長い枠（幅 9 × 高さ 311・386）も端末として読める（上限は 400。
+    以前は 250 → 350 で、実図面 EE6892-611-01B の M65235 〈S-CNRFA・EXT.CONT。高さ 323〉と、EE6889-635-01A の M39022 〈CND1・CNSEN4。長さ 386〉の両端が読めなかった）。"""
+    wires = by_label(occurrence(read(build_tall(tmp_path, bottom=bottom))))
     assert wires['P021']['ends']['-']['name'] == 'CN1' and wires['P021']['ends']['+']['name'] == 'CN2'
+
+
+def test_connector_frame_longer_than_400_is_not_a_terminal(tmp_path):
+    """守るもの: 上限（400）を超える枠（高さ 451）は端末にしない（上限を外すと、長い配線の枠を端末と取り違える）。"""
+    wires = by_label(occurrence(read(build_tall(tmp_path, bottom=-440))))
+    assert wires['P021']['ends']['-']['name'] is None
 
 
 def test_tall_frame_unit_side_point_follows_the_wire_direction_not_the_frame_center(tmp_path, monkeypatch):
@@ -785,3 +792,41 @@ def test_gapped_frame_takes_a_designator_like_word_as_its_name(word, expected):
     `TMP` の枠は名称が無いため領域にならず、端末2 のユニットが読めなかった。どちらにも分類されない文字（`R10`。その他）は候補にしない。"""
     regions = sr.gapped_frame_regions(sr.collect(_gapped_frame_doc(word)))
     assert [[c for _d, c in r['name_candidates']] for r in regions] == ([expected] if expected else [])
+
+
+def test_near_texts_are_the_texts_within_the_radius_of_the_cable_symbol_nearest_first(tmp_path):
+    """守るもの（ユーザー決定 2026-12-06）: 出現に、ケーブル記号（楕円）の中心から半径 `NEAR_TEXT_RADIUS`（100）以内の図面の文字を、近い順に
+    `{'text', 'anchor', 'dist'}` で持つ（端末が読めないとき、一覧表の値と同じ文字を `consistency` が探す手がかり）。半径の外の文字は含めない。"""
+    def extras(msp):
+        _text(msp, 'NEARBY', 30, 40)
+        _text(msp, 'TOOFAR', 30 + 150, 5)
+    occ = occurrence(read(build(tmp_path, extras=extras)))
+    near = occ['_near_texts']
+    texts = [n['text'] for n in near]
+    assert sr.NEAR_TEXT_RADIUS == 100.0 and 'NEARBY' in texts and 'TOOFAR' not in texts
+    assert [n['dist'] for n in near] == sorted(n['dist'] for n in near) and all(n['dist'] <= 100 for n in near)
+    assert all(n['anchor'] is not None for n in near)
+
+
+
+def test_wire_trace_stops_at_the_edge_of_a_terminal_circle_and_the_circle_gives_name_and_pin(tmp_path):
+    """守るもの（ユーザー報告 2026-12-06。EE6892-610-01B の M65219）: 芯線をたどる途中で端子の円（直径 1.9〜4.2）の縁に着いたら止める。端子の円 `⊘` は縁から外へ斜線が
+    伸びる記号で、止めないと斜線（同じ色の次の線分）に乗り移って別の点で終わり、端末（円・名前 OUTPUT・ピン）が読めなかった。"""
+    doc = ezdxf.new('R2010', setup=True)
+    msp = doc.modelspace()
+    _line(msp, (30, 0), (20, 0))                              # 芯線（円の縁 (20, 0) に着く）
+    msp.add_circle((18.7, 0), 1.3, dxfattribs={'color': 4})   # 端子の円（直径 2.6）。縁は x=20
+    _line(msp, (20, 0), (23, 3))                              # 縁から外へ伸びる斜線（同じ色）
+    _text(msp, 'OUTPUT', 18.7, 4)
+    _text(msp, '-', 18.7, -2.5)
+    path = tmp_path / 'EE0000-405-01A.dxf'
+    doc.saveas(path)
+    g, _ = sr.load(str(path))
+    grid = sr.Grid(g.segs)
+    k = next(i for i, s in enumerate(g.segs) if abs(s.a[1] - s.b[1]) < 0.01 and s.length > 5)
+    ends = {reason for _E, reason, _p in sr.trace_wire(g, grid, k)}
+    traces = sr.trace_wire(g, grid, k)
+    stopped = [(E, p) for E, reason, p in traces if reason == 'circle']
+    assert stopped and all(abs(E[0] - 20) < 0.01 and abs(E[1]) < 0.01 and len(p) == 1 for E, p in stopped)      # 縁 (20, 0) で止まり、斜線へ進まない
+    term = sr.circle_terminal(g, stopped[0][0])
+    assert (term['kind'], term['connector'], term['pin']) == ('circle', 'OUTPUT', '-') and ends >= {'circle'}

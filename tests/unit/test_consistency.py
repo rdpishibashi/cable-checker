@@ -633,6 +633,73 @@ def test_code_mismatch_is_ng_and_unreadable_names_are_unread():
     assert sym(ds, 'c1') == UNREAD
 
 
+def near(text, dist=40.0, anchor=(1.0, 2.0)):
+    return {'text': text, 'anchor': anchor, 'dist': dist}
+
+
+def unread_code_result(near_texts, code='CNTHG', **row):
+    """端末2の機器符号が「？」になる図面（端のコネクタ名が読めない）。出現に `_near_texts`（展開接続図の半径内の文字）を置く。"""
+    nameless = [wire(end('box', None, 'A'), end('box', None, 'B'))]
+    occ = occurrence(nameless)
+    occ['_near_texts'] = near_texts
+    ds = with_schematic(build(), occ=occ, row={'端末2_機器符号': code, **row})
+    return run(ds)
+
+
+def test_unreadable_terminal_with_the_same_text_near_the_cable_symbol_is_a_weak_match():
+    """守るもの（ユーザー決定 2026-12-06。M39012 の `CNTHG`）: 端末の機器符号が「？ 読めない」のとき、ケーブル記号の近く（半径内）に一覧表の値と同じ文字（完全一致。
+    空白・大小文字・全角半角は無視）があれば、そのセルの展開接続図の ？ を `近くに同じ文字（文字、距離 n）` の **△（一致だが根拠が弱い）** に置き換える
+    （要確認の数が減る）。viewer はその文字を △（黄）にする。先の決定（判定は ？ のまま・青）を上書きした。"""
+    res, row = unread_code_result([near('ＣＮ thg', 12.4), near('OTHER')], code='CNTHG')
+    col = COL['c2']
+    assert row['cells'][col] == WEAK
+    detail = res['details'][row['links'][col]]
+    assert '近くに同じ文字（ＣＮ thg、距離 12）' in detail['判断根拠'] and 'OTHER' not in detail['判断根拠'] and '読めない' not in detail['判断根拠']
+    marks = [(m['text'], m['symbol'], m['anchor']) for m in row['marks'] if m['item'] == '端末2｜機器符号' and m['drawing'] == SCH_NAME]
+    assert ('ＣＮ thg', WEAK, (1.0, 2.0)) in marks
+    without = unread_code_result([], code='CNTHG')[1]
+    assert without['cells'][col] == UNREAD and without['要確認数'] == row['要確認数'] + 1 and without['不整合数'] == row['不整合数']
+    assert len(without['shapes']) == len(row['shapes'])                           # 図形は足さない（文字の色だけ）
+
+
+def test_near_text_is_searched_in_every_occurrence_of_the_cable_not_only_the_one_used():
+    """守るもの（ユーザー決定 2026-12-06。M39012 の `#1780`）: 照合に使った出現のほかに、同じ展開接続図のそのケーブルの別の出現（使わなかった出現）の近くの文字も探す。
+    同じ文字（基準点）が複数の出現から見つかれば、最も近い距離を使う。"""
+    nameless = [wire(end('box', None, 'A'), end('box', None, 'B'))]
+    used = occurrence(nameless)
+    used['_near_texts'] = [near('CNTHG', 90.0)]
+    other = occurrence([], how='none')
+    other['_near_texts'] = [near('CNTHG', 26.0), near('OTHER', 5.0, anchor=(3.0, 4.0))]
+    ds = with_schematic(build(), occ=used, row={'端末2_機器符号': 'CNTHG'})
+    by_name(ds, SCH_NAME)['schematic']['occurrences'].append(other)
+    res, row = run(ds)
+    basis = res['details'][row['links'][COL['c2']]]['判断根拠']
+    assert row['cells'][COL['c2']] == WEAK and '近くに同じ文字（CNTHG、距離 26）' in basis and basis.count('近くに同じ文字') == 1
+
+
+@pytest.mark.parametrize('values, texts, expect', [
+    ({'code': 'CNTHG'}, [('CNTHGX', 10)], False),                        # 部分一致は出さない
+    ({'code': 'GND BAR'}, [('GND BAR', 10)], False),                     # GND を含む値は対象外
+    ({'code': 'CNTHG,CNOTHER'}, [('CNOTHER', 10), ('CNTHG', 20)], True),   # 値が複数なら、それぞれ探す
+])
+def test_near_text_requires_an_exact_match_and_skips_gnd_values(values, texts, expect):
+    res, row = unread_code_result([near(t, d) for t, d in texts], **values)
+    basis = res['details'][row['links'][COL['c2']]]['判断根拠']
+    assert ('近くに同じ文字' in basis) is expect
+
+
+@pytest.mark.parametrize('code, symbol', [('CN9', OK), ('CN5', NG)])
+def test_near_text_is_only_for_unread_cells(code, symbol):
+    """守るもの: 「？ 読めない」以外（○ 一致・× 不一致）のセルには足さない（読めたものに根拠を足さない）。"""
+    wires = [wire(end('box', 'CN1', 'A'), end('box', 'CN9', 'B'))]
+    occ = occurrence(wires)
+    occ['_near_texts'] = [near('CN9', 5), near('CN5', 5)]
+    res, row = run(with_schematic(build(), occ=occ, row={'端末2_機器符号': code}))
+    assert row['cells'][COL['c2']] == symbol
+    assert '近くに同じ文字' not in res['details'][row['links'][COL['c2']]]['判断根拠']
+    assert not any(m['anchor'] == (1.0, 2.0) for m in row['marks'])
+
+
 def test_direction_unknown_makes_unit_and_module_unread():
     ds = with_schematic(build(), row={'端末1_機器符号': 'ZZ9', '端末2_機器符号': 'YY8', '端末2_モジュール': 'R1'})
     s, basis = cell(ds, 'u1')
@@ -662,18 +729,57 @@ def test_unit_region_wins_over_device_and_all_region_candidates_are_used():
     assert s == OK and '領域（RACK）' in basis
 
 
-def test_nearby_label_counts_only_when_it_is_the_nearest_unit_name_in_the_list():
-    """近傍は「一覧表に出てくるユニット名のラベルのうち最も近いもの」が期待値のときだけ。隣のものが近ければ ×。"""
+def test_nearby_label_counts_when_the_terminals_own_unit_name_is_within_range_even_if_not_the_nearest():
+    """守るもの（ユーザー決定 2026-12-06。M39011 の BH34: 別ケーブルの TH01 のほうが近く × だった）: 近傍（50 以内）に、その端末**自身のユニット名**があれば、
+    一覧表に出てくる別のユニット名のほうが近くても △（`近傍`）。自身のユニット名が近傍に無ければ従来どおり ×。"""
     other = list_row(行=2, ケーブル番号='M22222', 端末1_ユニット='HEATER2')
     ds = with_schematic(build())
     by_name(ds, LIST_NAME)['list_rows'].append(other)
     near = [('HEATER2', 8.0, 'HEATER2'), ('RACK', 20.0, 'RACK')]
     by_name(ds, SCH_NAME)['schematic']['occurrences'][0]['wires'] = [wire(end('box', 'TBR1B', '1', nearby=near), end('box', 'CN1', 'A'))]
     s, basis = cell(ds, 'u1')
-    assert s == NG and 'HEATER2' in basis
+    assert s == WEAK and '近傍（RACK、20）' in basis                      # 最も近いのは HEATER2（別のユニット）だが、自分の RACK が 50 以内
     near = [('RACK', 8.0, 'RACK'), ('HEATER2', 20.0, 'HEATER2')]
     by_name(ds, SCH_NAME)['schematic']['occurrences'][0]['wires'] = [wire(end('box', 'TBR1B', '1', nearby=near), end('box', 'CN1', 'A'))]
     assert sym(ds, 'u1') == WEAK
+    near = [('HEATER2', 8.0, 'HEATER2')]                               # 自分のユニット名が近傍に無い
+    by_name(ds, SCH_NAME)['schematic']['occurrences'][0]['wires'] = [wire(end('box', 'TBR1B', '1', nearby=near), end('box', 'CN1', 'A'))]
+    s, basis = cell(ds, 'u1')
+    assert s == NG and 'HEATER2' in basis
+
+
+def other_unit_result(list_unit, region):
+    """端末1（`-` 側）の機器符号 OUTPUT・ユニット list_unit。展開接続図の端は OUTPUT、領域 region（端の名前と端末の枠に `_refs`・`_shape` を置く）。"""
+    e = end('box', 'OUTPUT', '-', regions=[region])
+    e['_refs'] = {'name': (7.0, 8.0), 'regions': {region: (7.0, 9.0)}}
+    e['_shape'] = {'rect': (0.0, 0.0, 9.0, 11.0)}
+    ds = with_schematic(build(), wires=[wire(e, end('box', 'CN1', 'A'))], row={'端末1_ユニット': list_unit, '端末1_モジュール': 'R1', '端末1_機器符号': 'OUTPUT'})
+    occ = by_name(ds, SCH_NAME)['schematic']['occurrences'][0]
+    occ['_leader'] = [[(20.0, 20.0), (30.0, 20.0)]]                                  # このケーブルのラベルからの引出線
+    occ['_symbols'] = [{'shape': 'ellipse', 'box': (1.0, 1.0, 2.0, 2.0)}]            # 矢印が指した記号
+    occ['wires'][0]['_path'] = [[(0.0, 5.0), (9.0, 5.0)]]
+    return run(ds)
+
+
+def test_units_with_different_parenthesized_words_are_different_units_and_their_terminal_is_not_taken():
+    """守るもの（ユーザー決定 2026-12-06。EE6892-610-01B の M65214）: 一覧表のユニット名と、展開接続図でユニットを決めた文字の**両方に括弧の語**があり共通の語が無いとき
+    （`DC PS1 (SLAVE)` と `DC PS1 R1(MASTER) (GEXUS15)`）は別のユニットなので ×。そのとき**その端の端子（機器符号 OUTPUT）も採らず** ×（`別のユニットの端子`）にし、
+    viewer は端の名前と端末の図形を強調しない。語が共通なら従来どおり ○。どちらかに括弧の語が無ければ従来どおり。"""
+    region = 'DC PS1 R1(MASTER) (GEXUS15)'
+    res, row = other_unit_result('DC PS1 (SLAVE)', region)
+    assert row['cells'][COL['u1']] == NG and row['cells'][COL['c1']] == NG
+    assert '括弧の中が違う: SLAVE ≠ GEXUS15・MASTER' in res['details'][row['links'][COL['u1']]]['判断根拠']
+    assert '別のユニットの端子' in res['details'][row['links'][COL['c1']]]['判断根拠'] and '一致' not in res['details'][row['links'][COL['c1']]]['判断根拠'].split('展開接続図')[-1]
+    assert not any(m['drawing'] == SCH_NAME and m['item'] in ('端末1｜機器符号', '端末1｜ユニット') for m in row['marks'])
+    assert not any(sh['item'] == '端末1｜機器符号' for sh in row['shapes'])
+    assert [(sh['kind'], sh['item']) for sh in row['shapes']] == [('lines', '図面の対応｜展開接続図')]      # 引出線だけ。別のケーブルの記号・芯線・端末は描かない（ユーザー決定 2026-12-06）
+    res, row = other_unit_result('DC PS1 (MASTER)', region)                       # 語が共通（MASTER）→ 従来どおり
+    assert row['cells'][COL['u1']] == OK and row['cells'][COL['c1']] == OK
+    assert any(m['drawing'] == SCH_NAME and m['item'] == '端末1｜機器符号' and m['symbol'] == OK for m in row['marks'])
+    assert any(sh['item'] == '端末1｜機器符号' and sh['kind'] == 'rect' for sh in row['shapes'])
+    assert {sh['kind'] for sh in row['shapes']} >= {'lines', 'ellipse', 'rect'}               # 語が共通なら、記号・芯線・端末も描く
+    res, row = other_unit_result('DC PS1', region)                                # 一覧表に括弧の語が無い → 従来どおり
+    assert row['cells'][COL['u1']] == OK and row['cells'][COL['c1']] == OK
 
 
 def test_gnd_counterpart_without_unit_is_excluded_but_other_unit_failures_are_ng():

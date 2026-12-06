@@ -10,7 +10,7 @@
 """
 from typing import Dict, List, Optional
 
-from .symbols import RELATED, rank
+from .symbols import OK, RELATED, rank
 from .consistency import SET_405, wire_pattern_regex
 from .schematic_reader import find_references
 
@@ -121,6 +121,9 @@ def focus(result, cable: str, drawing_number: str) -> List[dict]:
         for occ in s['occurrences']:
             if occ['cable'] == cable:
                 add(ROLE_SCHEMATIC, dn, _mark(dn, _occurrence_refs(occ), RELATED, '関連'))
+                # そのケーブル番号のラベルはすべて ○（照合に使わない出現も。`]` 形の記号の `#1780` のように、ラベルがあるのに色が付かないのを避ける。
+                # 照合に使った出現のラベルに × などの重い記号が付いていれば、そちらが勝つ）
+                add(ROLE_SCHEMATIC, dn, _mark(dn, [(cable, occ.get('_label_ref'))], OK, '図面の対応｜展開接続図'))
     # 一覧表に無いケーブル: 線番設定表の行（ケーブル番号の文字を×、他は関連）・展開接続図の出現（ラベルを×）
     if any(not r['一覧表の図番'] for r in rows):
         for d in result['drawings']:

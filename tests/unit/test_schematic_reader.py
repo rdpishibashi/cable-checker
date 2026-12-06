@@ -204,11 +204,18 @@ def test_tall_narrow_connector_frames_are_terminals_with_pins_and_names(tmp_path
         assert (ends['+']['kind'], ends['+']['name'], ends['+']['pin']) == ('box', 'CN2', pin)
 
 
-def test_connector_frame_up_to_350_long_is_a_terminal(tmp_path):
-    """守るもの: 37 ピンのコネクタのように、高さ 300 を超える細長い枠（幅 9 × 高さ 311）も端末として読める（上限は 350。
-    以前は 250 で、実図面 EE6892-611-01B の M65235 〈S-CNRFA・EXT.CONT。高さ 323〉の両端が読めなかった）。"""
-    wires = by_label(occurrence(read(build_tall(tmp_path, bottom=-300))))
+@pytest.mark.parametrize('bottom', [-300, -375])
+def test_connector_frame_up_to_400_long_is_a_terminal(tmp_path, bottom):
+    """守るもの: 37 ピンのコネクタのように、高さ 300 を超える細長い枠（幅 9 × 高さ 311・386）も端末として読める（上限は 400。
+    以前は 250 → 350 で、実図面 EE6892-611-01B の M65235 〈S-CNRFA・EXT.CONT。高さ 323〉と、EE6889-635-01A の M39022 〈CND1・CNSEN4。長さ 386〉の両端が読めなかった）。"""
+    wires = by_label(occurrence(read(build_tall(tmp_path, bottom=bottom))))
     assert wires['P021']['ends']['-']['name'] == 'CN1' and wires['P021']['ends']['+']['name'] == 'CN2'
+
+
+def test_connector_frame_longer_than_400_is_not_a_terminal(tmp_path):
+    """守るもの: 上限（400）を超える枠（高さ 451）は端末にしない（上限を外すと、長い配線の枠を端末と取り違える）。"""
+    wires = by_label(occurrence(read(build_tall(tmp_path, bottom=-440))))
+    assert wires['P021']['ends']['-']['name'] is None
 
 
 def test_tall_frame_unit_side_point_follows_the_wire_direction_not_the_frame_center(tmp_path, monkeypatch):
@@ -785,3 +792,18 @@ def test_gapped_frame_takes_a_designator_like_word_as_its_name(word, expected):
     `TMP` の枠は名称が無いため領域にならず、端末2 のユニットが読めなかった。どちらにも分類されない文字（`R10`。その他）は候補にしない。"""
     regions = sr.gapped_frame_regions(sr.collect(_gapped_frame_doc(word)))
     assert [[c for _d, c in r['name_candidates']] for r in regions] == ([expected] if expected else [])
+
+
+def test_near_texts_are_the_texts_within_the_radius_of_the_cable_symbol_nearest_first(tmp_path):
+    """守るもの（ユーザー決定 2026-12-06）: 出現に、ケーブル記号（楕円）の中心から半径 `NEAR_TEXT_RADIUS`（100）以内の図面の文字を、近い順に
+    `{'text', 'anchor', 'dist'}` で持つ（端末が読めないとき、一覧表の値と同じ文字を `consistency` が探す手がかり）。半径の外の文字は含めない。"""
+    def extras(msp):
+        _text(msp, 'NEARBY', 30, 40)
+        _text(msp, 'TOOFAR', 30 + 150, 5)
+    occ = occurrence(read(build(tmp_path, extras=extras)))
+    near = occ['_near_texts']
+    texts = [n['text'] for n in near]
+    assert sr.NEAR_TEXT_RADIUS == 100.0 and 'NEARBY' in texts and 'TOOFAR' not in texts
+    assert [n['dist'] for n in near] == sorted(n['dist'] for n in near) and all(n['dist'] <= 100 for n in near)
+    assert all(n['anchor'] is not None for n in near)
+

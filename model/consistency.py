@@ -91,6 +91,7 @@ B_MISSING = '図面に無い'
 B_NO_ROW = '対応する行が無い'
 B_EMPTY = '値が空'
 B_BY_WNO = 'W No. 列で特定'
+B_NEAR_TEXT = '近くに同じ文字'
 
 # SG・SH（シールド・ドレイン線）の線番
 _DRAIN = {'SG', 'SH'}
@@ -401,6 +402,7 @@ class _Cell:
         self.sources = []            # 参照した図面の図番
         self.note = note             # 比較が1つも無いときの理由
         self.decided = []            # 展開接続図でユニットを決めた文字 [(記号, 文字)]（viewer の強調が使う。照合を二重にしないため）
+        self.near = []               # 読めない端末の「近くに同じ文字」[{'text', 'anchor'}]（viewer が文字を ？ の色にする）
 
     def add(self, kind, symbol, basis):
         self.comparisons.append((kind, symbol, basis))
@@ -1234,6 +1236,25 @@ def _belongs_to_other_occurrence(ctx, row, pick, conn):
     return any(occ is not pick['occ'] and _conn_score(vals, occ) > own for occ in others)
 
 
+def _near_text_hints(row, i, pick, unit_cell, mod_cell, code_cell):
+    """端末 i のユニット・モジュール・機器符号が「？ 読めない」のとき、展開接続図のケーブル記号の中心から半径内（`schematic_reader.NEAR_TEXT_RADIUS`）に、
+    一覧表の値と同じ文字（完全一致。NFKC・空白・大小文字を無視。`GND` を含む値は除く）があれば、根拠に足し（判定は ？ のまま）、viewer 用に `cell.near` へ入れる。"""
+    near = (pick['occ'].get('_near_texts') or []) if pick is not None else []
+    if not near:
+        return
+    for cell, field, getter in ((unit_cell, f'端末{i}_ユニット', _values), (mod_cell, f'端末{i}_モジュール', _values), (code_cell, f'端末{i}_機器符号', _codes)):
+        if cell.symbol != UNREAD:
+            continue
+        for value in getter(row.get(field)):
+            key = _nfkc_squash(value)
+            if not key or 'GND' in key:
+                continue
+            for t in near:
+                if _nfkc_squash(t['text']) == key and t['anchor'] not in [n['anchor'] for n in cell.near]:
+                    cell.add('展開接続図', UNREAD, f"{B_NEAR_TEXT}（{t['text']}、距離 {round(t['dist'])}）")
+                    cell.near.append({'text': t['text'], 'anchor': t['anchor']})
+
+
 def _evaluate_row(ctx, list_name, row):
     """一覧表の1行について、全項目のセルと芯線照合の行を作る。Returns: ({項目の列名: [セル]}, 芯線照合の行)"""
     cable = row['ケーブル番号']
@@ -1259,6 +1280,7 @@ def _evaluate_row(ctx, list_name, row):
         cells[item_column('図面の対応', key)] = lst
     for i in (1, 2):
         unit_cell, mod_cell, code_cell = _terminal_cells(ctx, row, i, sel, mine, pick, ch['fabs'], ch['fab_ok'])
+        _near_text_hints(row, i, pick, unit_cell, mod_cell, code_cell)
         part = _fab_text_cell(f'端末{i} 部品種別', _values(row.get(f'端末{i}_部品種別')), ch['fabs'], ch['fab_ok'])
         for name, c in (('ユニット', unit_cell), ('モジュール', mod_cell), ('機器符号', code_cell), ('部品種別', part)):
             cells[item_column(f'端末{i}', name)] = [c]

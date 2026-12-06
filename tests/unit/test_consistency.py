@@ -633,6 +633,57 @@ def test_code_mismatch_is_ng_and_unreadable_names_are_unread():
     assert sym(ds, 'c1') == UNREAD
 
 
+def near(text, dist=40.0, anchor=(1.0, 2.0)):
+    return {'text': text, 'anchor': anchor, 'dist': dist}
+
+
+def unread_code_result(near_texts, code='CNTHG', **row):
+    """端末2の機器符号が「？」になる図面（端のコネクタ名が読めない）。出現に `_near_texts`（展開接続図の半径内の文字）を置く。"""
+    nameless = [wire(end('box', None, 'A'), end('box', None, 'B'))]
+    occ = occurrence(nameless)
+    occ['_near_texts'] = near_texts
+    ds = with_schematic(build(), occ=occ, row={'端末2_機器符号': code, **row})
+    return run(ds)
+
+
+def test_unreadable_terminal_shows_the_same_text_near_the_cable_symbol_but_stays_unread():
+    """守るもの（ユーザー決定 2026-12-06）: 端末の機器符号が「？ 読めない」のとき、ケーブル記号の近く（半径内）に一覧表の値と同じ文字（完全一致。空白・大小文字・全角半角は無視）が
+    あれば、根拠に `近くに同じ文字（文字、距離 n）` を足し、viewer はその文字を ？ の文字色にする。**判定は ？ のまま**（不整合数・要確認数は変わらない）。"""
+    res, row = unread_code_result([near('ＣＮ thg', 12.4), near('OTHER')], code='CNTHG')
+    col = COL['c2']
+    assert row['cells'][col] == UNREAD and row['要確認数'] >= 1
+    detail = res['details'][row['links'][col]]
+    assert '近くに同じ文字（ＣＮ thg、距離 12）' in detail['判断根拠'] and 'OTHER' not in detail['判断根拠']
+    marks = [(m['text'], m['symbol'], m['anchor']) for m in row['marks'] if m['item'] == '端末2｜機器符号' and m['drawing'] == SCH_NAME]
+    assert ('ＣＮ thg', UNREAD, (1.0, 2.0)) in marks
+    without = unread_code_result([], code='CNTHG')[1]
+    assert without['cells'][col] == UNREAD and without['要確認数'] == row['要確認数']
+    assert len(without['shapes']) == len(row['shapes'])                           # 図形は足さない（文字の色だけ）
+
+
+@pytest.mark.parametrize('values, texts, expect', [
+    ({'code': 'CNTHG'}, [('CNTHGX', 10)], False),                        # 部分一致は出さない
+    ({'code': 'GND BAR'}, [('GND BAR', 10)], False),                     # GND を含む値は対象外
+    ({'code': 'CNTHG,CNOTHER'}, [('CNOTHER', 10), ('CNTHG', 20)], True),   # 値が複数なら、それぞれ探す
+])
+def test_near_text_requires_an_exact_match_and_skips_gnd_values(values, texts, expect):
+    res, row = unread_code_result([near(t, d) for t, d in texts], **values)
+    basis = res['details'][row['links'][COL['c2']]]['判断根拠']
+    assert ('近くに同じ文字' in basis) is expect
+
+
+@pytest.mark.parametrize('code, symbol', [('CN9', OK), ('CN5', NG)])
+def test_near_text_is_only_for_unread_cells(code, symbol):
+    """守るもの: 「？ 読めない」以外（○ 一致・× 不一致）のセルには足さない（読めたものに根拠を足さない）。"""
+    wires = [wire(end('box', 'CN1', 'A'), end('box', 'CN9', 'B'))]
+    occ = occurrence(wires)
+    occ['_near_texts'] = [near('CN9', 5), near('CN5', 5)]
+    res, row = run(with_schematic(build(), occ=occ, row={'端末2_機器符号': code}))
+    assert row['cells'][COL['c2']] == symbol
+    assert '近くに同じ文字' not in res['details'][row['links'][COL['c2']]]['判断根拠']
+    assert not any(m['anchor'] == (1.0, 2.0) for m in row['marks'])
+
+
 def test_direction_unknown_makes_unit_and_module_unread():
     ds = with_schematic(build(), row={'端末1_機器符号': 'ZZ9', '端末2_機器符号': 'YY8', '端末2_モジュール': 'R1'})
     s, basis = cell(ds, 'u1')

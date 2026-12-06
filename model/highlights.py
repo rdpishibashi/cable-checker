@@ -8,7 +8,7 @@
 import re
 
 from .cell_values import awg_sizes, code_matches_name, codes as _codes, is_color as _is_color, item_column, side as _side, size_key, squash as _squash, values as _values
-from .symbols import NA, OK, worst as _worst
+from .symbols import NA, OK, UNREAD, worst as _worst
 
 
 def _cmp(cells, col, kind):
@@ -118,6 +118,9 @@ def row_marks(list_name, row, cells, ch, sel, pick, mat, fab_conns):
         if remark_ref and remark_sym:
             out += _marks_of(dn, [remark_ref], remark_sym, 'ケーブル｜種類')
         for i in (1, 2):
+            for cell_col in ('ユニット', 'モジュール', '機器符号'):                   # 読めない端末の近くにある同じ文字を ？ の文字色で示す
+                for cell in cells[col(f'端末{i}', cell_col)]:
+                    out += _marks_of(dn, [(h['text'], h['anchor']) for h in getattr(cell, 'near', [])], UNREAD, f'端末{i}｜{cell_col}')
             side = orient['sides'][i]
             code_sym = _combine(_cmp(cells, col(f'端末{i}', '機器符号'), '展開接続図'))
             list_codes = _codes(row.get(f'端末{i}_機器符号'))

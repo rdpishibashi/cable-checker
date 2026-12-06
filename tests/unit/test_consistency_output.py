@@ -9,7 +9,9 @@ import openpyxl
 import pandas as pd
 import pytest
 
+from model import cable_drawings as CD
 from model import consistency_output as out
+from model import drawing_index as DI
 from model.cable_compare import compare_extracts
 from model.checks import items as ITEMS_MODULE
 from model.checks.items import ITEM_COLUMNS, ITEMS, item_label
@@ -198,7 +200,7 @@ def test_index_sheet_lists_the_drawings_of_both_sets_with_kind_first_and_cable_c
     線番設定表・ケーブル一覧表: W No. 欄のユニークなケーブル番号の数。種類が決まらない図面は `その他`。
     並びは図面の種類ごと（展開接続図 → ケーブル一覧表 → 線番設定表 → ケーブル製作図 → その他）に図番の ABC 順（ユーザー指示 2026-12-06）。"""
     index = dict(preview_sheets(make_result()))[out.INDEX_SHEET]
-    assert list(index.columns) == out.INDEX_COLUMNS == ['図面の種類', '図番', 'タイトル', 'サブタイトル', 'ケーブル数', '備考']
+    assert list(index.columns) == DI.INDEX_COLUMNS == ['図面の種類', '図番', 'タイトル', 'サブタイトル', 'ケーブル数', '備考']
     assert index['図番'].tolist() == [SCH_NAME, LIST_NAME, WIRE_NAME, FAB_NAME, 'EE0002-002-02A']            # 種類の順（展開接続図 → 一覧表 → 線番設定表 → 製作図 → その他）
     sch = index.iloc[0]
     assert (sch['図面の種類'], sch['タイトル'], sch['ケーブル数']) == ('展開接続図', 'ELECTRICAL SCHEMATIC DIAGRAM', 2)
@@ -262,9 +264,9 @@ def test_index_kind_of_a_drawing_without_a_read_kind_comes_from_its_title(drawin
     図面一覧の「図面の種類」は、種類が付かなかった図面に限り、タイトルから決める（`ELECTRICAL SCHEMATIC`・`ケーブル製作図`。`DIAGRAM LIST` を含むものは展開接続図から除く）。"""
     drawing = {'drawing_number': 'EE0000-000-00A', 'set': drawing_set, 'kinds': [], 'list_rows': [], 'wire_rows': []}
     ext = {'drawing_number': 'EE0000-000-00A', 'title': title, 'subtitle': subtitle, 'cables': []}
-    assert out._index_cable_counts(drawing, ext)[0] == expect
+    assert DI.index_cable_counts(drawing, ext)[0] == expect
     drawing['kinds'] = ['線番設定表']                                                                # 読み取りの種類が付いていれば、そちらが優先（タイトルは見ない）
-    assert out._index_cable_counts(drawing, ext)[0] == '線番設定表'
+    assert DI.index_cable_counts(drawing, ext)[0] == '線番設定表'
 
 
 @pytest.mark.parametrize('kinds, title, subtitle, expect', [
@@ -282,7 +284,7 @@ def test_index_kind_of_a_drawing_without_a_read_kind_comes_from_its_title(drawin
 def test_index_misspellings_are_texts_that_differ_in_code_but_look_like_the_expected_wording(kinds, title, subtitle, expect):
     """守るもの（ユーザー指示 2026-12-06）: 図面一覧のタイトル・サブタイトルで、図面の種類ごとに決まった文言と文字コードが一致しないもの（`DAGRAM`・長音が全角ハイフン）は誤記。
     全角・半角の違いは除く（NFKC）。似ていない別の文言（`SYSTEM INTERLOCK`）は誤記にしない。"""
-    assert out.index_misspellings(kinds, title, subtitle) == expect
+    assert DI.index_misspellings(kinds, title, subtitle) == expect
 
 
 def test_index_sheet_marks_misspelled_title_and_subtitle_in_red_and_says_so_in_the_remark():
@@ -315,23 +317,23 @@ def test_index_cable_count_per_kind_unique_w_no_fab_tables_other_and_several_kin
     製作図は表の数。種類なしは `その他`（抽出結果のユニークな番号の数）。複数の種類を持つ図面は、種類ごとに改行で並べる。"""
     ext = extract('EE0001-001-01A', ['M10001', 'M10002', 'M10003'])
     rows = [{'ケーブル番号': c} for c in ('M10001', 'M10001', 'M10002', 'X03110')]
-    assert out._index_cable_counts({'kinds': ['ケーブル一覧表'], 'list_rows': rows, 'wire_rows': []}, ext) == ('ケーブル一覧表', 2)
-    assert out._index_cable_counts({'kinds': ['線番設定表'], 'list_rows': [], 'wire_rows': rows}, ext) == ('線番設定表', 2)
-    assert out._index_cable_counts({'kinds': ['ケーブル製作図'], 'fab_tables': 3, 'list_rows': [], 'wire_rows': []}, ext) == ('ケーブル製作図', 3)
-    assert out._index_cable_counts({'kinds': ['展開接続図'], 'list_rows': [], 'wire_rows': []}, ext) == ('展開接続図', 3)
-    assert out._index_cable_counts({'kinds': [], 'list_rows': [], 'wire_rows': []}, ext) == ('その他', 3)
+    assert DI.index_cable_counts({'kinds': ['ケーブル一覧表'], 'list_rows': rows, 'wire_rows': []}, ext) == ('ケーブル一覧表', 2)
+    assert DI.index_cable_counts({'kinds': ['線番設定表'], 'list_rows': [], 'wire_rows': rows}, ext) == ('線番設定表', 2)
+    assert DI.index_cable_counts({'kinds': ['ケーブル製作図'], 'fab_tables': 3, 'list_rows': [], 'wire_rows': []}, ext) == ('ケーブル製作図', 3)
+    assert DI.index_cable_counts({'kinds': ['展開接続図'], 'list_rows': [], 'wire_rows': []}, ext) == ('展開接続図', 3)
+    assert DI.index_cable_counts({'kinds': [], 'list_rows': [], 'wire_rows': []}, ext) == ('その他', 3)
     both = {'kinds': ['ケーブル一覧表', '線番設定表'], 'list_rows': rows, 'wire_rows': rows[:1]}
-    assert out._index_cable_counts(both, ext) == ('ケーブル一覧表\n線番設定表', '2\n1')
+    assert DI.index_cable_counts(both, ext) == ('ケーブル一覧表\n線番設定表', '2\n1')
 
 
 def test_cable_drawings_status_is_decided_by_which_kinds_of_drawings_exist():
     """守るもの: 行の区分。4つすべて＝all／展開接続図だけ＝405only／展開接続図とほかのどれか＝with405／展開接続図が無くほかのどれか＝no405。"""
-    rows = out.cable_drawing_rows(make_result())
+    rows = CD.cable_drawing_rows(make_result())
     assert [(r['cable'], r['status']) for r in rows] == [(CABLE, 'all'), ('M70001', '405only'), ('M99999', 'no405')]
     result = make_result()
     result['extracts']['393'][3]['cables'] = []                      # 一覧表にケーブルが無ければ、製作図も一覧表経由で出なくなる
     by_name(result['drawings'], LIST_NAME)['list_rows'] = []
-    assert [r['status'] for r in out.cable_drawing_rows(result)] == ['with405', '405only', 'no405']
+    assert [r['status'] for r in CD.cable_drawing_rows(result)] == ['with405', '405only', 'no405']
 
 
 def test_cable_drawings_cells_are_colored_by_row_status_in_the_workbook():
@@ -350,7 +352,7 @@ def test_cable_drawings_cells_are_colored_by_row_status_in_the_workbook():
     result['extracts']['393'][3]['cables'] = []
     by_name(result['drawings'], LIST_NAME)['list_rows'] = []
     ws = openpyxl.load_workbook(io.BytesIO(build_workbook(result)))[out.CABLE_DRAWINGS_SHEET]
-    assert [r['status'] for r in out.cable_drawing_rows(result)][0] == 'with405'
+    assert [r['status'] for r in CD.cable_drawing_rows(result)][0] == 'with405'
     assert [c.fill.fgColor.rgb[-6:] if c.fill.fill_type else None for c in ws[2]][:6] == ['FFF6D5', None, None, None, None, None]
 
 
@@ -362,33 +364,33 @@ def test_defect_columns_hold_only_comparisons_that_are_not_ok_and_split_by_item(
     d = {r['項目']: r for r in result['details'] if r['ケーブル番号'] == CABLE}
     assert [(c[0], c[1]) for c in d['端末2 ユニット']['comparisons']] == [('線番設定表', '○'), ('展開接続図', '△')]   # ○ と △ が混ざる明細
     assert [c[1] for c in d['端末1 部品種別']['comparisons']] == ['○']                    # ○ だけ → 載らない
-    defects = out.cable_defects(result)[CABLE]
+    defects = CD.cable_defects(result)[CABLE]
     assert set(defects) == {'ケーブル一覧表不備', 'ケーブル製作図不備'}
     text, symbol = defects['ケーブル一覧表不備']
     assert symbol == '△' and text == '端末2 ユニット: 展開接続図 △ 近傍（ALS1 R1、33）'          # ○ の線番設定表の比較は載らない
     assert defects['ケーブル製作図不備'] == ('芯線 色: 展開接続図 × 合わない: (WH)', '×')
     # 一覧表に無いケーブル（一覧表の図番が空。一覧表 × と － だけ）は不備の欄が空
-    assert 'M99999' not in out.cable_defects(result)
+    assert 'M99999' not in CD.cable_defects(result)
 
 
 def test_every_item_goes_to_exactly_one_defect_column_except_list_and_fab_correspondence():
     """守るもの: 全項目の照合明細の項目名（`項目`）の行き先。展開接続図 → 展開接続図不備／端末*・ケーブル * → ケーブル一覧表不備／線番設定表 * → 線番設定表不備／
     芯線 * → ケーブル製作図不備／一覧表・製作図 → どこにも入らない（項目名の間の空白に注意: `線番設定表 図面の特定` と、一覧表に無いケーブルの `線番設定表`）。"""
     labels = {r['項目'] for r in make_result()['details']}
-    got = {label: out._defect_column(label) for label in labels}
+    got = {label: CD.defect_column(label) for label in labels}
     assert got['展開接続図'] == '展開接続図不備'
     assert got['端末1 ユニット'] == got['端末2 機器符号'] == got['ケーブル 芯数'] == 'ケーブル一覧表不備'
     assert got['線番設定表 図面の特定'] == got['線番設定表 記載'] == got['線番設定表 注記の製作図'] == '線番設定表不備'
     assert got['芯線 色'] == got['芯線 PIN'] == 'ケーブル製作図不備'
     assert got['一覧表'] is None and got['製作図'] is None and got['線番設定表'] is None
-    assert {v for v in got.values()} == {None, *out.DEFECT_COLUMNS}
+    assert {v for v in got.values()} == {None, *CD.DEFECT_COLUMNS}
 
 
 def test_defects_of_a_cable_with_several_list_rows_start_with_the_list_drawing_and_row():
     """守るもの: 一覧表の行が2つ以上あるケーブル（M39012 など）は、各行の頭に `図番 行n ` を付けて、どの行の不備か分かるようにする。1行だけなら付けない。"""
     result = make_result()
     result['details'] += [dict(r, 一覧表の行=2) for r in result['details'] if r['ケーブル番号'] == CABLE and r['項目'] == '芯線 色']   # 同じケーブルの2行目
-    defects = out.cable_defects(result)[CABLE]['ケーブル製作図不備'][0].split('\n')
+    defects = CD.cable_defects(result)[CABLE]['ケーブル製作図不備'][0].split('\n')
     assert defects == [f'{LIST_NAME} 行1 芯線 色: 展開接続図 × 合わない: (WH)', f'{LIST_NAME} 行2 芯線 色: 展開接続図 × 合わない: (WH)']
 
 
@@ -396,8 +398,8 @@ def test_remark_column_joins_the_distinct_remarks_of_the_extracts_in_order():
     """守るもの: 備考は、抽出結果の備考を展開接続図のセット → ケーブル図のセットの順に、重複を除いて改行でつなぐ（色なし）。"""
     result = make_result()
     result['extracts']['393'][2]['cables'][0]['remark'] = '別の備考'            # 線番設定表の CABLE
-    assert out.cable_remarks(result)[CABLE] == f'備考{CABLE}\n別の備考'
-    assert [r['remark'] for r in out.cable_drawing_rows(result)] == [f'備考{CABLE}\n別の備考', '備考M70001', '備考M99999']
+    assert CD.cable_remarks(result)[CABLE] == f'備考{CABLE}\n別の備考'
+    assert [r['remark'] for r in CD.cable_drawing_rows(result)] == [f'備考{CABLE}\n別の備考', '備考M70001', '備考M99999']
 
 
 # ---------------------------------------------------------------- 形の保証
@@ -519,7 +521,7 @@ def test_detail_value_columns_and_referenced_drawings_are_split_into_lines():
 
 def test_cable_drawings_cells_with_several_drawing_numbers_are_newline_separated():
     result = make_result()
-    rows = out.cable_drawing_rows(result)
+    rows = CD.cable_drawing_rows(result)
     rows[0]['drawings'][out.KIND_FAB] = ['EE3298-539-02C', 'EE3298-574-67A']
     frame = out.cable_drawings_frame(result, rows)
     assert frame.iloc[0]['ケーブル製作図'] == 'EE3298-539-02C\nEE3298-574-67A'
@@ -530,7 +532,7 @@ def test_workbook_cells_are_top_aligned_and_multi_line_cells_wrap_and_drawing_co
     1セルに図番が何件あっても広がらない）。見出しは今のまま中央。"""
     result = make_result()
     by_name(result['drawings'], LIST_NAME)['list_rows'][0]['端末1_機器符号'] = 'CNA,CNB | CNC'
-    cable_rows = out.cable_drawing_rows(result)
+    cable_rows = CD.cable_drawing_rows(result)
     cable_rows[0]['drawings'][out.KIND_FAB] = ['EE3298-539-02C', 'EE3298-574-67A', 'EE3298-578-04D']
     monkey = out.cable_drawing_rows
     out.cable_drawing_rows = lambda r: cable_rows

@@ -10,7 +10,11 @@ from .occurrences import assign_occurrences
 
 
 class CheckContext:
-    def __init__(self, drawings):
+    """照合の文脈: 図面の索引・ケーブル番号ごとの一覧表の行・同じケーブル番号が複数行あるときの出現の割り当て。
+
+    `assign=False` は割り当てを計算しない（図面の関係など、行の評価をしない使い方。割り当ては `chain`・`schematic_names` では読まないので結果は変わらない）。"""
+
+    def __init__(self, drawings, assign=True):
         self.drawings = drawings
         self.by_name_393 = index_by_set(drawings, SET_393)
         self.by_name_405 = index_by_set(drawings, SET_405)
@@ -22,7 +26,8 @@ class CheckContext:
                 if lr['ケーブル番号']:
                     self.cable_rows.setdefault(lr['ケーブル番号'], []).append(lr)
         self.assignment = {}            # id(一覧表の行) → 割り当てた展開接続図の出現（同じケーブル番号が複数行あるときだけ。`assign_occurrences`）
-        assign_occurrences(self)
+        if assign:
+            assign_occurrences(self)
 
 
 def chain(row, by_name):

@@ -27,7 +27,8 @@ def _other_unit(cells, i):
     return any(getattr(c, 'other_unit', False) for c in cells[item_column(f'端末{i}', '機器符号')])
 
 
-def _marks_of(drawing, refs, symbol, item):
+def marks_of(drawing, refs, symbol, item):
+    """文字の強調（viewer 用）を作る。`refs` は [(文字, 基準点)]。基準点が無いもの（None）は除く。cable_focus の「関連」の強調も同じ形。"""
     return [{'drawing': drawing, 'anchor': ref, 'text': text, 'symbol': symbol, 'item': item}
             for text, ref in refs or [] if ref is not None]
 
@@ -54,21 +55,21 @@ def row_marks(list_name, row, cells, ch, sel, pick, mat, fab_conns):
                 # 製作図パターンは値ごとに色分けする（当たったパターンは ○、外れたパターンは ×。セルの記号は外れたパターンがあれば ×）
                 cell_sym = sym_of(col(g, n))
                 out += [m for text, ref in refs.get(f) or []
-                        for m in _marks_of(list_name, [(text, ref)], fab_symbols.get(_nfkc_squash(text), cell_sym), f'{g}｜{n}')]
+                        for m in marks_of(list_name, [(text, ref)], fab_symbols.get(_nfkc_squash(text), cell_sym), f'{g}｜{n}')]
                 continue
-            out += _marks_of(list_name, refs.get(f), sym_of(col(g, n)), f'{g}｜{n}')
+            out += marks_of(list_name, refs.get(f), sym_of(col(g, n)), f'{g}｜{n}')
     # --- 線番設定表（選んだ行）
     num_wire = _cmp(cells, col('芯線', '線番'), '線番設定表')
     for x in sel:
         dn, wrefs = x['drawing']['drawing_number'], x['row'].get('_refs', {})
-        out += _marks_of(dn, wrefs.get('ケーブル番号'), _combine(_cmp(cells, col('図面の対応', '線番設定表'), '線番設定表')), '図面の対応｜線番設定表')
+        out += marks_of(dn, wrefs.get('ケーブル番号'), _combine(_cmp(cells, col('図面の対応', '線番設定表'), '線番設定表')), '図面の対応｜線番設定表')
         for i in (1, 2):
             sym = _combine(*(_cmp(cells, col(f'端末{i}', n), '線番設定表') for n in ('ユニット', 'モジュール', '機器符号')))
-            out += _marks_of(dn, wrefs.get(f'接続先{_side(x["orient"], i) + 1}'), sym, f'端末{i}｜接続先')
+            out += marks_of(dn, wrefs.get(f'接続先{_side(x["orient"], i) + 1}'), sym, f'端末{i}｜接続先')
         sym = _combine(num_wire)                 # 線番の値の記号は線番の判定だけ（芯数の判定は混ぜない。一覧表の芯数の文字に出る）
         for k in x['row']:
             if re.fullmatch(r'線番\d+', k) and x['row'][k]:
-                out += _marks_of(dn, wrefs.get(k), sym, '芯線｜線番')
+                out += marks_of(dn, wrefs.get(k), sym, '芯線｜線番')
     if not sel:
         # 端末に合う行が選ばれなくても、線番設定表のこのケーブルの行は照合に使っている（W No. 列で特定した表を含む）。ケーブル番号と接続先を強調する
         fig_sym = _cmp(cells, col('図面の対応', '線番設定表'), '線番設定表')
@@ -76,10 +77,10 @@ def row_marks(list_name, row, cells, ch, sel, pick, mat, fab_conns):
         for d, wr in ch['mine']:
             dn, wrefs = d['drawing_number'], wr.get('_refs', {})
             if fig_sym:
-                out += _marks_of(dn, wrefs.get('ケーブル番号'), fig_sym, '図面の対応｜線番設定表')
+                out += marks_of(dn, wrefs.get('ケーブル番号'), fig_sym, '図面の対応｜線番設定表')
             if term_syms:
                 for k in ('接続先1', '接続先2'):
-                    out += _marks_of(dn, wrefs.get(k), _worst(term_syms), '端末｜接続先')
+                    out += marks_of(dn, wrefs.get(k), _worst(term_syms), '端末｜接続先')
     # --- ケーブル製作図
     for j, (d, c) in enumerate(fab_conns):
         r = mat['rows'][j] if j < len(mat['rows']) else None
@@ -88,10 +89,10 @@ def row_marks(list_name, row, cells, ch, sel, pick, mat, fab_conns):
         num_sym = _combine(r['判定_線番'] if r and r['判定_線番'] != NA else None, num_wire)
         for k in (1, 2):
             r_refs = c.get(f'_端{k}_refs', {})
-            out += _marks_of(dn, r_refs.get('PIN'), pin_sym, '芯線｜PIN')
-            out += _marks_of(dn, r_refs.get('線番'), num_sym, '芯線｜線番')
+            out += marks_of(dn, r_refs.get('PIN'), pin_sym, '芯線｜PIN')
+            out += marks_of(dn, r_refs.get('線番'), num_sym, '芯線｜線番')
         for text, ref in c.get('_label_refs', []):
-            out += _marks_of(dn, [(text, ref)], (r['判定_色'] if r and _is_color(text) else NA), '芯線｜色')
+            out += marks_of(dn, [(text, ref)], (r['判定_色'] if r and _is_color(text) else NA), '芯線｜色')
     for d in ch['fabs']:
         dn = d['drawing_number']
         for g, n, field in (('端末1', '部品種別', '端末1_部品種別'), ('端末2', '部品種別', '端末2_部品種別'), ('ケーブル', '種類', 'ケーブル種類'),
@@ -105,21 +106,21 @@ def row_marks(list_name, row, cells, ch, sel, pick, mat, fab_conns):
                     hit = [(t, ref) for t, ref in d.get('fab_text_refs', []) if code_matches_name(v, t)]
                 else:
                     hit = [(t, ref) for t, ref in d.get('fab_text_refs', []) if key and key in _squash(t)]
-                out += _marks_of(dn, hit, sym, f'{g}｜{n}')
+                out += marks_of(dn, hit, sym, f'{g}｜{n}')
         # サイズ: ○ のときは一覧表のサイズに合う AWG の文字だけ、× のときは AWG の数字を含む文字すべて（アース線の AWG を含む）
         size_sym = _cmp(cells, col('ケーブル', 'サイズ'), '製作図')
         if size_sym is not None:
             keys = {size_key(v) for v in _values(row.get('サイズ'))}
             hit = [(t, ref) for t, ref in d.get('fab_text_refs', [])
                    if awg_sizes(t) and (size_sym != OK or awg_sizes(t) & keys)]
-            out += _marks_of(dn, hit, size_sym, 'ケーブル｜サイズ')
+            out += marks_of(dn, hit, size_sym, 'ケーブル｜サイズ')
     # --- 展開接続図（照合に使った出現）
     if pick is not None:
         dn, occ, orient = pick['drawing']['drawing_number'], pick['occ'], pick['orient']
         label_sym = _combine(_cmp(cells, col('図面の対応', '展開接続図'), '展開接続図'), _cmp(cells, col('ケーブル', '種類'), '展開接続図'))
         if _cmp(cells, col('ケーブル', 'サイズ'), '展開接続図') and not occ.get('_remark_ref'):
             label_sym = _combine(label_sym, _cmp(cells, col('ケーブル', 'サイズ'), '展開接続図'))   # AWG はラベル自身の文字（番号の後ろ）にある
-        out += _marks_of(dn, [(occ['cable'], occ.get('_label_ref'))], label_sym, '図面の対応｜展開接続図')
+        out += marks_of(dn, [(occ['cable'], occ.get('_label_ref'))], label_sym, '図面の対応｜展開接続図')
         # ラベルのすぐ下の別の文字を備考にしたとき（`ACCESSORY CABLE`）は、その文字を「ケーブル｜種類」の展開接続図の比較の記号で強調する
         remark_sym = _cmp(cells, col('ケーブル', '種類'), '展開接続図')
         # 備考の AWG の数字（サイズの比較）: ラベルの下の別の文字にあればその文字を、ラベル自身にあればラベルの強調に重ねる
@@ -128,11 +129,11 @@ def row_marks(list_name, row, cells, ch, sel, pick, mat, fab_conns):
         if remark_ref and size_sym and awg_sizes(remark_ref[0]):
             remark_sym = _combine(remark_sym, size_sym)
         if remark_ref and remark_sym:
-            out += _marks_of(dn, [remark_ref], remark_sym, 'ケーブル｜種類')
+            out += marks_of(dn, [remark_ref], remark_sym, 'ケーブル｜種類')
         for i in (1, 2):
             for cell_col in ('ユニット', 'モジュール', '機器符号'):                   # 読めない端末の近くにある同じ文字を △ の文字色で示す
                 for cell in cells[col(f'端末{i}', cell_col)]:
-                    out += _marks_of(dn, [(h['text'], h['anchor']) for h in getattr(cell, 'near', [])], WEAK, f'端末{i}｜{cell_col}')
+                    out += marks_of(dn, [(h['text'], h['anchor']) for h in getattr(cell, 'near', [])], WEAK, f'端末{i}｜{cell_col}')
             if _other_unit(cells, i):
                 continue                                 # ユニットが違う端は、端の名前・ピンを強調しない（別のユニットの端子）
             side = orient['sides'][i]
@@ -146,7 +147,7 @@ def row_marks(list_name, row, cells, ch, sel, pick, mat, fab_conns):
                 if e['name'] and e_refs.get('name') is not None:
                     # 一覧表の機器符号のどれかに一致する名前は ○（セルが × でも、合っている名前まで赤くしない。M06021 の CNCM）。合わない名前はセルの記号
                     hit = code_sym != NA and any(code_matches_name(c, e['name']) for c in list_codes)
-                    out += _marks_of(dn, [(e['name'], e_refs['name'])], OK if hit else code_sym, f'端末{i}｜機器符号')
+                    out += marks_of(dn, [(e['name'], e_refs['name'])], OK if hit else code_sym, f'端末{i}｜機器符号')
             # ユニットを決めた文字（照合のときに記録したもの。ここで判定し直さない）。色はユニットの判定だけ（モジュールの ？・× は一覧表のモジュールのセルに残す）
             for sym, text in cells[col(f'端末{i}', 'ユニット')][0].decided:
                 first = text.split('\n')[0]
@@ -157,7 +158,7 @@ def row_marks(list_name, row, cells, ch, sel, pick, mat, fab_conns):
                     e_refs = e.get('_refs', {})
                     ref = e_refs.get('regions', {}).get(text) or e_refs.get('devices', {}).get(text) or e_refs.get('nearby', {}).get(first)
                     if ref is not None:
-                        out += _marks_of(dn, [(text, ref)], sym, f'端末{i}｜ユニット')
+                        out += marks_of(dn, [(text, ref)], sym, f'端末{i}｜ユニット')
                         break
         for r in ([] if any(_other_unit(cells, i) for i in (1, 2)) else mat['rows']):      # ユニットが別の出現の芯線は別のケーブルのもの（M65214）
             w = (r.get('wire') or {}).get('src')
@@ -166,9 +167,9 @@ def row_marks(list_name, row, cells, ch, sel, pick, mat, fab_conns):
             for side in '-+':
                 e = w['ends'].get(side)
                 if e and e.get('_refs', {}).get('pin') is not None:
-                    out += _marks_of(dn, [(e['pin'], e['_refs']['pin'])], r['判定_PIN'], '芯線｜PIN')
+                    out += marks_of(dn, [(e['pin'], e['_refs']['pin'])], r['判定_PIN'], '芯線｜PIN')
             for text, ref in list(zip(w['labels'], w.get('_label_refs', [])))[:2]:
-                out += _marks_of(dn, [(text, ref)], r['判定_色'] if _is_color(text) else r['判定_線番'], '芯線｜' + ('色' if _is_color(text) else '線番'))
+                out += marks_of(dn, [(text, ref)], r['判定_色'] if _is_color(text) else r['判定_線番'], '芯線｜' + ('色' if _is_color(text) else '線番'))
     return out
 
 

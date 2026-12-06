@@ -27,6 +27,24 @@ class Cell:
         self.comparisons.append((kind, symbol, basis))
         return self
 
+    def remove_comparisons(self, predicate):
+        """`predicate(比較)` が真の比較を外し、外したものを（元の順に）返す。残りの比較の順は変えない。後から決まる規則（近くの文字・製作図の機器符号など）が、先に付けた比較を置き換えるときに使う。"""
+        removed = [x for x in self.comparisons if predicate(x)]
+        self.comparisons = [x for x in self.comparisons if not predicate(x)]
+        return removed
+
+    def clear(self, note):
+        """比較をすべて捨て、比較が無い理由（note）だけにする（一覧表の値が空の項目）。"""
+        self.comparisons = []
+        self.note = note
+        return self
+
+    def add_near(self, text, anchor):
+        """viewer が △ の色にする「近くに同じ文字」を足す（同じ基準点がすでにあれば足さない）。"""
+        if not any(h['anchor'] == anchor for h in self.near):
+            self.near.append({'text': text, 'anchor': anchor})
+        return self
+
     def value(self, kind, text):
         if text:
             self.values[kind] = text

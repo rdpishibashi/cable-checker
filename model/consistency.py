@@ -53,16 +53,8 @@ def run_check(items_405, items_393, progress=None):
     return result, errors
 
 
-def _evaluate_row(ctx, list_name, row):
-    """一覧表の1行について、全項目のセルと芯線照合の行を作る。Returns: ({項目の列名: [セル]}, 芯線照合の行)"""
-    cable = row['ケーブル番号']
-    ch = chain(row, ctx.by_name_393)
-    pick = pick_occurrence(ctx, row)
-    fab_conns = [(d, c) for d in ch['fabs'] for c in d['fab_conns'] if c.get('端の数') == 2] if ch['fab_ok'] else []
-    siblings = [x for x in ctx.cable_rows.get(cable, []) if x is not row]
-    if pick is not None and siblings:
-        fab_conns = [fc for fc in fab_conns if not belongs_to_other_occurrence(ctx, row, pick, fc[1])]
-    multi = pick is not None and is_single_multicore(row, pick['occ'], len(fab_conns))
+def _wire_selection(row, ch, siblings):
+    """この行が線番設定表と比べる行を決める。Returns: (sel: 選んだ行, mine: この行が線番設定表と比べるケーブルの行, sibling_sel: 同じケーブル番号の別の行が選んだ行)"""
     sel, _how = select_wire_rows(row, ch['mine'])
     mine, sibling_sel = ch['mine'], []
     if not sel:
@@ -73,6 +65,60 @@ def _evaluate_row(ctx, list_name, row):
                 # 製作図の `*n` は図面（ケーブル番号）単位で共通なので、`*n` の置き換えと `*n` の集合の比較には別の行の行を使う
                 mine = []
                 break
+    return sel, mine, sibling_sel
+
+
+def _wire_check_rows(cable, list_name, row, ch, pick, mat):
+    """芯線照合の行（製作図の接続ごと＋展開接続図にだけある芯線）。製作図が特定できなければ空。"""
+    wire_rows = []
+    if not ch['fab_ok']:
+        return wire_rows
+    wire_name = '、'.join(d['drawing_number'] for d in ch['wires']) if ch['wire_ok'] else ''
+    sch_name = pick['drawing']['drawing_number'] if pick is not None else ''
+    fab_name = '、'.join(d['drawing_number'] for d in ch['fabs'])
+    for r in mat['rows']:
+        w = r['wire']
+        wire_rows.append({
+            'ケーブル番号': cable, '一覧表の図番': list_name, '一覧表の行': row['行'], '線番接続ID': r['id'],
+            '線番設定表の線番': r['number'] if r['id'] else '', '製作図の端1 PIN': r['pins'][0], '製作図の端2 PIN': r['pins'][1],
+            '製作図の線番': r['raw'], '製作図の色': '、'.join(r['colors']),
+            '展開接続図の端- PIN': w['pins']['-'] if w else '', '展開接続図の端+ PIN': w['pins']['+'] if w else '',
+            '展開接続図のラベル': '、'.join(w['labels']) if w else '',
+            '判定（PIN）': r['判定_PIN'], '判定（線番）': r['判定_線番'], '判定（色）': r['判定_色'],
+            '製作図': fab_name, '線番設定表': wire_name, '展開接続図': sch_name})
+    for w in mat['extras']:
+        wire_rows.append({
+            'ケーブル番号': cable, '一覧表の図番': list_name, '一覧表の行': row['行'], '線番接続ID': '',
+            '線番設定表の線番': '', '製作図の端1 PIN': '', '製作図の端2 PIN': '', '製作図の線番': '', '製作図の色': '',
+            '展開接続図の端- PIN': w['pins']['-'], '展開接続図の端+ PIN': w['pins']['+'],
+            '展開接続図のラベル': '、'.join(w['labels']),
+            '判定（PIN）': NA, '判定（線番）': NA, '判定（色）': NA,
+            '製作図': fab_name, '線番設定表': wire_name, '展開接続図': sch_name})
+    return wire_rows
+
+
+def _row_focus(list_name, row, ch, sel, pick):
+    """viewer が「関連図面」を決めるための、この行のチェーン（一覧表・製作図・線番設定表・選んだ行・展開接続図）。"""
+    return {'list': list_name, 'row': row['行'], 'fabs': [d['drawing_number'] for d in ch['fabs']] if ch['fab_ok'] else [],
+            'wires': [d['drawing_number'] for d in ch['wires']] if ch['wire_ok'] else [],
+            'mine': [(d['drawing_number'], r['表'], r['行']) for d, r in ch['mine']],
+            'sel': [(x['drawing']['drawing_number'], x['row']['表'], x['row']['行']) for x in sel],
+            'schematic': pick['drawing']['drawing_number'] if pick is not None else ''}
+
+
+def _evaluate_row(ctx, list_name, row):
+    """一覧表の1行について、全項目のセル・芯線照合の行・viewer の強調（marks・shapes）・関連図面（focus）を作る。
+
+    Returns: (cells: {項目の列名: [セル]}, wire_rows: 芯線照合の行, marks, focus, shapes)"""
+    cable = row['ケーブル番号']
+    ch = chain(row, ctx.by_name_393)
+    pick = pick_occurrence(ctx, row)
+    fab_conns = [(d, c) for d in ch['fabs'] for c in d['fab_conns'] if c.get('端の数') == 2] if ch['fab_ok'] else []
+    siblings = [x for x in ctx.cable_rows.get(cable, []) if x is not row]
+    if pick is not None and siblings:
+        fab_conns = [fc for fc in fab_conns if not belongs_to_other_occurrence(ctx, row, pick, fc[1])]
+    multi = pick is not None and is_single_multicore(row, pick['occ'], len(fab_conns))
+    sel, mine, sibling_sel = _wire_selection(row, ch, siblings)
     cells = {}
     for key, lst in correspondence_cells(ctx, row, ch, list_name, pick).items():
         cells[item_column('図面の対応', key)] = lst
@@ -91,34 +137,8 @@ def _evaluate_row(ctx, list_name, row):
     cells[item_column('芯線', 'PIN')] = [pin_cell]
     cells[item_column('芯線', '色')] = [color_cell]
 
-    wire_rows = []
-    if ch['fab_ok']:
-        wire_name = '、'.join(d['drawing_number'] for d in ch['wires']) if ch['wire_ok'] else ''
-        sch_name = pick['drawing']['drawing_number'] if pick is not None else ''
-        fab_name = '、'.join(d['drawing_number'] for d in ch['fabs'])
-        for r in mat['rows']:
-            w = r['wire']
-            wire_rows.append({
-                'ケーブル番号': cable, '一覧表の図番': list_name, '一覧表の行': row['行'], '線番接続ID': r['id'],
-                '線番設定表の線番': r['number'] if r['id'] else '', '製作図の端1 PIN': r['pins'][0], '製作図の端2 PIN': r['pins'][1],
-                '製作図の線番': r['raw'], '製作図の色': '、'.join(r['colors']),
-                '展開接続図の端- PIN': w['pins']['-'] if w else '', '展開接続図の端+ PIN': w['pins']['+'] if w else '',
-                '展開接続図のラベル': '、'.join(w['labels']) if w else '',
-                '判定（PIN）': r['判定_PIN'], '判定（線番）': r['判定_線番'], '判定（色）': r['判定_色'],
-                '製作図': fab_name, '線番設定表': wire_name, '展開接続図': sch_name})
-        for w in mat['extras']:
-            wire_rows.append({
-                'ケーブル番号': cable, '一覧表の図番': list_name, '一覧表の行': row['行'], '線番接続ID': '',
-                '線番設定表の線番': '', '製作図の端1 PIN': '', '製作図の端2 PIN': '', '製作図の線番': '', '製作図の色': '',
-                '展開接続図の端- PIN': w['pins']['-'], '展開接続図の端+ PIN': w['pins']['+'],
-                '展開接続図のラベル': '、'.join(w['labels']),
-                '判定（PIN）': NA, '判定（線番）': NA, '判定（色）': NA,
-                '製作図': fab_name, '線番設定表': wire_name, '展開接続図': sch_name})
-    focus = {'list': list_name, 'row': row['行'], 'fabs': [d['drawing_number'] for d in ch['fabs']] if ch['fab_ok'] else [],
-             'wires': [d['drawing_number'] for d in ch['wires']] if ch['wire_ok'] else [],
-             'mine': [(d['drawing_number'], r['表'], r['行']) for d, r in ch['mine']],
-             'sel': [(x['drawing']['drawing_number'], x['row']['表'], x['row']['行']) for x in sel],
-             'schematic': pick['drawing']['drawing_number'] if pick is not None else ''}
+    wire_rows = _wire_check_rows(cable, list_name, row, ch, pick, mat)
+    focus = _row_focus(list_name, row, ch, sel, pick)
     marks = highlights.row_marks(list_name, row, cells, ch, sel, pick, mat, fab_conns)
     shapes = highlights.row_shapes(cells, pick, mat, fab_conns, row)
     return cells, wire_rows, marks, focus, shapes
@@ -141,19 +161,10 @@ def _orphan_cells(cable, wire_drawings, schematic_drawings):
 
 # ---------------------------------------------------------------- 照合の本体
 
-def check_consistency(drawings):
-    """全図面の dict から、一覧表の行ごとの照合結果を作る。
-
-    Returns:
-        {'rows': [{'ケーブル番号', '一覧表の図番', '一覧表の行', '不整合数', '要確認数', 'cells': {列名: 記号}, 'links': {列名: 照合明細の通し番号}}],
-         'details': [照合明細の行],            # 整合性チェックの全セルに1行ずつ（線番設定表だけ3行）。`comparisons`（[(図面の種別, 記号, 根拠)]）も持つ（出力の不備の欄が使う）
-         'wires': [芯線照合の行],
-         'drawings': drawings, 'unused': [照合に使っていない図面の図番]}
-        行の並びはケーブル番号→一覧表の図番→一覧表の行。一覧表に無いケーブル（線番設定表・展開接続図にだけある）は
-        ケーブル番号の並びの中に、一覧表の図番・行を空にして入る。
-    """
-    ctx = CheckContext(drawings)
-    work = []                       # (ケーブル番号, 一覧表の図番, 行番号, 一覧表の行 または None, 一覧表に無いケーブルの情報)
+def _work_list(drawings):
+    """照合する単位の一覧: 一覧表の行ごと＋一覧表に無いケーブル（線番設定表・展開接続図にだけある）。
+    Returns: [(ケーブル番号, 一覧表の図番, 行番号, 一覧表の行 または None, 一覧表に無いケーブルの情報)]（ケーブル番号→一覧表の図番→行番号の順）。"""
+    work = []
     list_cables = set()
     for d in drawings:
         for r in d['list_rows']:
@@ -174,39 +185,60 @@ def check_consistency(drawings):
     for cable, info in orphan.items():
         work.append((cable, '', 0, None, info))
     work.sort(key=lambda w: (w[0], w[1], w[2]))
+    return work
 
+
+def _result_row(cable, list_name, row_no, cells, marks, focus, shapes, details):
+    """評価したセルから結果の1行を作る（セルごとの記号・照合明細への番号・不整合数・要確認数）。照合明細の行は `details` に足す。"""
+    out = {'ケーブル番号': cable, '一覧表の図番': list_name, '一覧表の行': row_no or '', 'cells': {}, 'links': {},
+           'marks': marks, 'focus': focus, 'shapes': shapes}
+    n_ng = n_unread = 0
+    for col in ITEM_COLUMNS:
+        group = cells[col]
+        sym = _worst([c.symbol for c in group])
+        out['cells'][col] = sym
+        out['links'][col] = len(details)
+        n_ng += sym == NG
+        n_unread += sym == UNREAD
+        for c in group:
+            details.append({
+                'ケーブル番号': cable, '一覧表の図番': list_name, '一覧表の行': row_no or '', '項目': c.label, '判定': c.symbol,
+                '一覧表の値': c.values.get('一覧表', ''), '線番設定表の値': c.values.get('線番設定表', ''),
+                '製作図の値': c.values.get('製作図', ''), '展開接続図の値': c.values.get('展開接続図', ''),
+                '判断根拠': c.basis, '参照した図面': '、'.join(c.sources), 'comparisons': list(c.comparisons)})
+    out['不整合数'], out['要確認数'] = int(n_ng), int(n_unread)
+    return out
+
+
+def _unused_drawings(drawings):
+    """照合に使っていない図面の図番: 種類が無く（393 は表が見つからない・405 は展開接続図として読んでいない）、どのパターンにも当たらない。
+    図中の参照（`KIND_REF`）で指されただけの図面は、照合には使っていないので「使っていない図面」のまま。"""
+    hit = {name for r in pattern_resolutions(drawings) if r['参照元図面種別'] != KIND_REF for name in r['当たった図面'].split('、') if name}
+    return [d['drawing_number'] for d in sorted(drawings, key=lambda d: d['drawing_number'])
+            if not d['kinds'] and d['drawing_number'] not in hit]
+
+
+def check_consistency(drawings):
+    """全図面の dict から、一覧表の行ごとの照合結果を作る。
+
+    Returns:
+        {'rows': [{'ケーブル番号', '一覧表の図番', '一覧表の行', '不整合数', '要確認数', 'cells': {列名: 記号}, 'links': {列名: 照合明細の通し番号}}],
+         'details': [照合明細の行],            # 整合性チェックの全セルに1行ずつ（線番設定表だけ3行）。`comparisons`（[(図面の種別, 記号, 根拠)]）も持つ（出力の不備の欄が使う）
+         'wires': [芯線照合の行],
+         'drawings': drawings, 'unused': [照合に使っていない図面の図番]}
+        行の並びはケーブル番号→一覧表の図番→一覧表の行。一覧表に無いケーブル（線番設定表・展開接続図にだけある）は
+        ケーブル番号の並びの中に、一覧表の図番・行を空にして入る。
+    """
+    ctx = CheckContext(drawings)
     rows, details, wires = [], [], []
-    for cable, list_name, row_no, row, info in work:
+    for cable, list_name, row_no, row, info in _work_list(drawings):
         if row is not None:
             cells, wire_rows, marks, focus, shapes = _evaluate_row(ctx, list_name, row)
         else:
             cells, wire_rows, marks, focus, shapes = _orphan_cells(cable, sorted(info['wire']), sorted(info['schematic'])), [], [], None, []
         wires += wire_rows
-        out = {'ケーブル番号': cable, '一覧表の図番': list_name, '一覧表の行': row_no or '', 'cells': {}, 'links': {},
-               'marks': marks, 'focus': focus, 'shapes': shapes}
-        n_ng = n_unread = 0
-        for col in ITEM_COLUMNS:
-            group = cells[col]
-            sym = _worst([c.symbol for c in group])
-            out['cells'][col] = sym
-            out['links'][col] = len(details)
-            n_ng += sym == NG
-            n_unread += sym == UNREAD
-            for c in group:
-                details.append({
-                    'ケーブル番号': cable, '一覧表の図番': list_name, '一覧表の行': row_no or '', '項目': c.label, '判定': c.symbol,
-                    '一覧表の値': c.values.get('一覧表', ''), '線番設定表の値': c.values.get('線番設定表', ''),
-                    '製作図の値': c.values.get('製作図', ''), '展開接続図の値': c.values.get('展開接続図', ''),
-                    '判断根拠': c.basis, '参照した図面': '、'.join(c.sources), 'comparisons': list(c.comparisons)})
-        out['不整合数'], out['要確認数'] = int(n_ng), int(n_unread)
-        rows.append(out)
-
-    # 照合に使っていない図面: 種類が無く（393 は表が見つからない・405 は展開接続図として読んでいない）、どのパターンにも当たらない
-    # 図中の参照（KIND_REF_IN_SCHEMATIC）で指されただけの図面は、照合には使っていないので「使っていない図面」のまま
-    hit = {name for r in pattern_resolutions(drawings) if r['参照元図面種別'] != KIND_REF for name in r['当たった図面'].split('、') if name}
-    unused = [d['drawing_number'] for d in sorted(drawings, key=lambda d: d['drawing_number'])
-              if not d['kinds'] and d['drawing_number'] not in hit]
-    return {'rows': rows, 'details': details, 'wires': wires, 'drawings': drawings, 'unused': unused}
+        rows.append(_result_row(cable, list_name, row_no, cells, marks, focus, shapes, details))
+    return {'rows': rows, 'details': details, 'wires': wires, 'drawings': drawings, 'unused': _unused_drawings(drawings)}
 
 
 # ---------------------------------------------------------------- 図面の関係
@@ -217,7 +249,7 @@ def drawing_relations(drawings):
     Returns: [(展開接続図の図番, [一覧表の図番], [線番設定表の図番], [製作図の図番])]（各リストは昇順。関連が無ければ空）。
     関連は照合と同じチェーン: 一覧表の行の接続図パターンが当たった展開接続図 → その行の製作図パターンが当たった製作図 →
     製作図の注記の線番設定表パターンが当たった線番設定表。"""
-    ctx = CheckContext(drawings)
+    ctx = CheckContext(drawings, assign=False)         # 行の評価はしないので、出現の割り当て（全探索）は要らない
     related = {}
     for d in drawings:
         for row in d['list_rows']:

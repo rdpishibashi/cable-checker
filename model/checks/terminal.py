@@ -72,8 +72,19 @@ def terminal_cells(ctx, row, i, sel, mine, pick, fabs=(), fab_ok=False):
     unit_cell.value('一覧表', SEP.join(units))
     mod_cell.value('一覧表', module)
     code_cell.value('一覧表', SEP.join(codes))
+    _compare_wire_table(unit_cell, mod_cell, code_cell, i, sel, mine, units, m, codes)
+    if pick is not None:
+        for c in (unit_cell, mod_cell, code_cell):
+            c.source(pick['drawing']['drawing_number'])
+        _compare_schematic_code(code_cell, pick, i, codes, gnd)
+        _compare_schematic_unit(ctx, unit_cell, mod_cell, code_cell, pick, i, units, m, codes, gnd)
+    _compare_fab_drawing(code_cell, codes, fabs, fab_ok)
+    _finish(unit_cell, mod_cell, code_cell, units, m, codes)
+    return unit_cell, mod_cell, code_cell
 
-    # --- 線番設定表（選んだ行の、この端末に対応する接続先）
+
+def _compare_wire_table(unit_cell, mod_cell, code_cell, i, sel, mine, units, m, codes):
+    """線番設定表（選んだ行の、この端末に対応する接続先）とユニット・モジュール・機器符号を比べる。"""
     if mine:
         for c in (unit_cell, mod_cell, code_cell):
             c.source(*(sorted({x['drawing']['drawing_number'] for x in sel}) or sorted({d['drawing_number'] for d, _ in mine})))
@@ -112,67 +123,76 @@ def terminal_cells(ctx, row, i, sel, mine, pick, fabs=(), fab_ok=False):
                 best = lightest(code_marks, key=lambda k: SEVERITY[k[0]])
                 code_cell.add('線番設定表', best[0], f'{B_MATCH if best[0] == OK else "合わない"}（端子台 {best[2]}、{best[1]}）')
 
-    # --- 展開接続図
-    if pick is not None:
-        orient, occ = pick['orient'], pick['occ']
-        src = pick['drawing']['drawing_number']
-        side = orient['sides'][i]
-        names = orient['names'][side]
-        for c in (unit_cell, mod_cell, code_cell):
-            c.source(src)
-        code_cell.value('展開接続図', SEP.join(dict.fromkeys(names)))
-        if codes:
-            if not orient['names']['-'] and not orient['names']['+']:
-                code_cell.add('展開接続図', UNREAD, f'{B_UNREAD}（端のコネクタ名・機器名が取れない）')
-            elif not names:
-                code_cell.add('展開接続図', UNREAD, f'{B_UNREAD}（この側の端のコネクタ名・機器名が取れない）')
-            elif orient['match'][i]:
-                code_cell.add('展開接続図', OK, B_GND if gnd else B_MATCH)
-            else:
-                code_cell.add('展開接続図', NG, f'合わない（{"、".join(dict.fromkeys(names))}）')
-        ev = side_evidence(occ, side)
-        shown = [n for n in (ev['regions'][:3] + ev['devices'][:3]) if n]
-        unit_cell.value('展開接続図', '／'.join(shown))
-        decided = []
-        if units:
-            if not orient['known']:
-                unit_cell.add('展開接続図', UNREAD, B_DIRECTION)
-                mod_cell.add('展開接続図', UNREAD, B_DIRECTION)
-            elif not ev['labelled'] and not ev['regions']:
-                unit_cell.add('展開接続図', UNREAD, f'{B_UNREAD}（端末のラベルが取れない）')
-                mod_cell.add('展開接続図', UNREAD, f'{B_UNREAD}（端末のラベルが取れない）')
-            else:
-                other_units = []
-                for uv in units:
-                    sym, basis, text, other = _unit_405_one(ctx, uv, m, ev, gnd)
-                    other_units.append(other)
-                    unit_cell.add('展開接続図', sym, basis if len(units) == 1 else f'{uv}: {basis}')
-                    if text:
-                        decided.append(text)
-                        unit_cell.decided.append((sym, text))
-                if other_units and all(other_units):
-                    # ユニットの値がすべて「括弧の中が違う」で ×＝この端は別のユニット（DC PS1 (SLAVE) の端末に MASTER の OUTPUT）。端子も採らない
-                    code_cell.other_unit = True
-                    if codes:
-                        code_cell.comparisons = [x for x in code_cell.comparisons if x[0] != '展開接続図']
-                        code_cell.add('展開接続図', NG, f"{B_OTHER_UNIT}（{'、'.join(dict.fromkeys(other_units))}）")
-                if m:
-                    title = pick['title']
-                    if any(m in _nfkc_squash(t) for t in decided) or (decided and m in _nfkc_squash(title)):
-                        mod_cell.add('展開接続図', OK, '一致（ユニットの文字）' if any(m in _nfkc_squash(t) for t in decided)
-                                     else '一致（図面タイトル）')
-                    elif any('*' in t for t in decided):
-                        # 図面のユニット名の `*`（`TMP CONTR **`）はモジュールの伏せ字。文字数はモジュールと一致しないことがあるので、数は問わない
-                        mod_cell.add('展開接続図', OK, '一致（ユニットの文字のワイルドカード）')
-                    elif decided:
-                        others = set().union(*(module_tokens(t) for t in decided))
-                        if others:
-                            mod_cell.add('展開接続図', NG, f'別のモジュール（{"、".join(sorted(others))}）')
-                        else:
-                            mod_cell.add('展開接続図', UNREAD, f'モジュールの記載が見つからない（{"、".join(decided)}）')
-                    elif unit_cell.symbol == UNREAD:
-                        mod_cell.add('展開接続図', UNREAD, B_UNREAD)
-    # --- ケーブル製作図（機器符号は、製作図の文字1つ全体と一致するか。部品種別のような部分一致にはしない）
+
+def _compare_schematic_code(code_cell, pick, i, codes, gnd):
+    """展開接続図の端のコネクタ名・機器名と、一覧表の機器符号を比べる。"""
+    orient = pick['orient']
+    side = orient['sides'][i]
+    names = orient['names'][side]
+    code_cell.value('展開接続図', SEP.join(dict.fromkeys(names)))
+    if codes:
+        if not orient['names']['-'] and not orient['names']['+']:
+            code_cell.add('展開接続図', UNREAD, f'{B_UNREAD}（端のコネクタ名・機器名が取れない）')
+        elif not names:
+            code_cell.add('展開接続図', UNREAD, f'{B_UNREAD}（この側の端のコネクタ名・機器名が取れない）')
+        elif orient['match'][i]:
+            code_cell.add('展開接続図', OK, B_GND if gnd else B_MATCH)
+        else:
+            code_cell.add('展開接続図', NG, f'合わない（{"、".join(dict.fromkeys(names))}）')
+
+
+def _compare_schematic_unit(ctx, unit_cell, mod_cell, code_cell, pick, i, units, m, codes, gnd):
+    """展開接続図の端末の位置（領域・機器・近傍）と、一覧表のユニット・モジュールを比べる。ユニットが別（括弧の語が違う）なら、その端の端子は採らない（機器符号を ×）。
+
+    ユニットを決めた文字は `unit_cell.decided` に残す（viewer の強調が使う。照合を二重にしない）。"""
+    orient, occ = pick['orient'], pick['occ']
+    side = orient['sides'][i]
+    ev = side_evidence(occ, side)
+    shown = [n for n in (ev['regions'][:3] + ev['devices'][:3]) if n]
+    unit_cell.value('展開接続図', '／'.join(shown))
+    decided = []
+    if units:
+        if not orient['known']:
+            unit_cell.add('展開接続図', UNREAD, B_DIRECTION)
+            mod_cell.add('展開接続図', UNREAD, B_DIRECTION)
+        elif not ev['labelled'] and not ev['regions']:
+            unit_cell.add('展開接続図', UNREAD, f'{B_UNREAD}（端末のラベルが取れない）')
+            mod_cell.add('展開接続図', UNREAD, f'{B_UNREAD}（端末のラベルが取れない）')
+        else:
+            other_units = []
+            for uv in units:
+                sym, basis, text, other = _unit_405_one(ctx, uv, m, ev, gnd)
+                other_units.append(other)
+                unit_cell.add('展開接続図', sym, basis if len(units) == 1 else f'{uv}: {basis}')
+                if text:
+                    decided.append(text)
+                    unit_cell.decided.append((sym, text))
+            if other_units and all(other_units):
+                # ユニットの値がすべて「括弧の中が違う」で ×＝この端は別のユニット（DC PS1 (SLAVE) の端末に MASTER の OUTPUT）。端子も採らない
+                code_cell.other_unit = True
+                if codes:
+                    code_cell.remove_comparisons(lambda x: x[0] == '展開接続図')
+                    code_cell.add('展開接続図', NG, f"{B_OTHER_UNIT}（{'、'.join(dict.fromkeys(other_units))}）")
+            if m:
+                title = pick['title']
+                if any(m in _nfkc_squash(t) for t in decided) or (decided and m in _nfkc_squash(title)):
+                    mod_cell.add('展開接続図', OK, '一致（ユニットの文字）' if any(m in _nfkc_squash(t) for t in decided)
+                                 else '一致（図面タイトル）')
+                elif any('*' in t for t in decided):
+                    # 図面のユニット名の `*`（`TMP CONTR **`）はモジュールの伏せ字。文字数はモジュールと一致しないことがあるので、数は問わない
+                    mod_cell.add('展開接続図', OK, '一致（ユニットの文字のワイルドカード）')
+                elif decided:
+                    others = set().union(*(module_tokens(t) for t in decided))
+                    if others:
+                        mod_cell.add('展開接続図', NG, f'別のモジュール（{"、".join(sorted(others))}）')
+                    else:
+                        mod_cell.add('展開接続図', UNREAD, f'モジュールの記載が見つからない（{"、".join(decided)}）')
+                elif unit_cell.symbol == UNREAD:
+                    mod_cell.add('展開接続図', UNREAD, B_UNREAD)
+
+
+def _compare_fab_drawing(code_cell, codes, fabs, fab_ok):
+    """ケーブル製作図（機器符号は、製作図の文字1つ全体と一致するか。部品種別のような部分一致にはしない）と比べる。"""
     # 製作図の多くは機器符号を書かない様式なので、無いことは不整合の根拠にしない: すべて見つかれば ○、そうでなければ比較しない。
     if codes and fab_ok and fabs:
         texts = [t for d in fabs for t, _ in d.get('fab_text_refs', [])]
@@ -181,27 +201,24 @@ def terminal_cells(ctx, row, i, sel, mine, pick, fabs=(), fab_ok=False):
             code_cell.value('製作図', '、'.join(codes))
             code_cell.add('製作図', OK, B_MATCH)
             # 製作図に同じ機器符号があれば、展開接続図の × は根拠の弱い一致 △ にする（別のユニットの端子は、端子を採らない × なので除く）
-            weak = [x for x in code_cell.comparisons if x[0] == '展開接続図' and x[1] == NG and B_OTHER_UNIT not in x[2]]
-            if weak:
-                code_cell.comparisons = [x for x in code_cell.comparisons if x not in weak]
-                for x in weak:
-                    code_cell.add('展開接続図', WEAK, f'{B_FAB_SAME_CODE}（{x[2]}）')
+            for x in code_cell.remove_comparisons(lambda x: x[0] == '展開接続図' and x[1] == NG and B_OTHER_UNIT not in x[2]):
+                code_cell.add('展開接続図', WEAK, f'{B_FAB_SAME_CODE}（{x[2]}）')
+
+
+def _finish(unit_cell, mod_cell, code_cell, units, m, codes):
+    """一覧表の値が空の項目は比較を捨てて理由を `一覧表の値が空` にし、比較が1つも無い項目には理由を付ける。"""
     if not units:
-        unit_cell.comparisons = []
-        unit_cell.note = B_EMPTY
+        unit_cell.clear(B_EMPTY)
     if not m:
-        mod_cell.comparisons = []
-        mod_cell.note = B_EMPTY
+        mod_cell.clear(B_EMPTY)
     if not codes:
-        code_cell.comparisons = []
-        code_cell.note = B_EMPTY
+        code_cell.clear(B_EMPTY)
     if not unit_cell.comparisons and not unit_cell.note:
         unit_cell.note = '根拠となる図面が無い'
     if not mod_cell.comparisons and not mod_cell.note:
         mod_cell.note = '根拠が無い'
     if not code_cell.comparisons and not code_cell.note:
         code_cell.note = '根拠が無い'
-    return unit_cell, mod_cell, code_cell
 
 
 def near_text_hints(row, i, pick, unit_cell, mod_cell, code_cell):
@@ -237,10 +254,10 @@ def near_text_hints(row, i, pick, unit_cell, mod_cell, code_cell):
                 continue
             found += [t for t in near if _nfkc_squash(t['text']) == key and t not in found]
         if found:
-            cell.comparisons = [x for x in cell.comparisons if not (x[0] == '展開接続図' and x[1] == UNREAD)]
+            cell.remove_comparisons(lambda x: x[0] == '展開接続図' and x[1] == UNREAD)
             for t in found:
                 cell.add('展開接続図', WEAK, f"{B_NEAR_TEXT}（{t['text']}、距離 {round(t['dist'])}）")
-                cell.near.append({'text': t['text'], 'anchor': t['anchor']})
+                cell.add_near(t['text'], t['anchor'])
     _near_unit_hints(row, i, near, unit_cell, mod_cell)
 
 
@@ -267,11 +284,10 @@ def _near_unit_hints(row, i, near, unit_cell, mod_cell):
         return out
 
     def swap(cell, drop, found, word, prefix, note=''):
-        cell.comparisons = [x for x in cell.comparisons if x not in drop]
+        cell.remove_comparisons(lambda x: x in drop)
         for t, _ in found:
             cell.add('展開接続図', WEAK, f"{prefix}{word}（{t['text']}、距離 {round(t['dist'])}{note}）")
-            if not any(h['anchor'] == t['anchor'] for h in cell.near):
-                cell.near.append({'text': t['text'], 'anchor': t['anchor']})
+            cell.add_near(t['text'], t['anchor'])
 
     # ？ のユニット・モジュール: 接続先＋モジュールに前方一致する文字
     if m and UNREAD in (unit_cell.symbol, mod_cell.symbol):
@@ -293,5 +309,4 @@ def _near_unit_hints(row, i, near, unit_cell, mod_cell):
     if by_concat and not any(k == '展開接続図' for k, _s, _b in mod_cell.comparisons):
         for t in by_concat:
             mod_cell.add('展開接続図', WEAK, f"{B_NEAR_TEXT}（{t['text']}、距離 {round(t['dist'])}）")
-            if not any(h['anchor'] == t['anchor'] for h in mod_cell.near):
-                mod_cell.near.append({'text': t['text'], 'anchor': t['anchor']})
+            mod_cell.add_near(t['text'], t['anchor'])

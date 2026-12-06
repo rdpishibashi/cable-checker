@@ -360,17 +360,18 @@ def build_viewer_data(base: BaseRender, fname: str, marks=None, title=None, shap
 
     marks が None: ケーブル番号を含む文字を赤にする（選んだケーブルが無いとき）。
     marks あり: マークの記号の色で文字を塗る（`apply_marks`。「関連」のマークは表示しない）。他の文字は白。
-    items: 色を変える文字の CSS クラス [[クラス名, 'fill'|'stroke', 色], ...]／legend: 凡例 [[ラベル, 色, 件数], ...]（○ △ × ？ － の順。左枠は件数を出さない）／shapeLegend: 図形の凡例 [[記号, 色], ...]（同じ順）／
-    count: 色を変えた文字の数／missing: 突き合わせできなかったマークの数／counts: 記号ごとの件数（見出しに使う）。"""
+    items: 色を変える文字の CSS クラス [[クラス名, 'fill'|'stroke', 色], ...]／
+    legend: 凡例。**1記号1行**の [[ラベル, 色, 文字があるか, 図形があるか], ...]（○ △ × ？ － の順。ラベルに記号の文字は付けない。文字があれば四角、図形があれば線を出す。
+    文字も図形も無い記号の行は出さない。件数は出さない）／count: 色を変えた文字の数／missing: 突き合わせできなかったマークの数／counts: 記号ごとの文字の件数。"""
     if marks is None:
         classes, count = cable_classes(base)
         items = [[c[0], c[1], CABLE_COLOR] for c in classes]
-        legend = [['ケーブル番号', CABLE_COLOR, count]]
+        legend = [['ケーブル番号', CABLE_COLOR, True, False]]
         counts, missing = {}, 0
     else:
         items, counts, missing = apply_marks(base, marks)
         count = sum(counts.values())
-        legend = [[LABELS[sym], SYMBOL_TEXT_COLORS[sym], counts[sym]] for sym in LEGEND_ORDER if sym in counts]
+        legend = []
     data = {
         "fname": fname, "title": title or fname, "viewBox": [base.view_box[0], base.view_box[1]],
         "svg": base.inner_svg, "sig": f"{fname}:{len(base.inner_svg)}:{hash(base.inner_svg) & 0xffffffff}",
@@ -378,6 +379,9 @@ def build_viewer_data(base: BaseRender, fname: str, marks=None, title=None, shap
         "color": CABLE_COLOR, "items": items, "legend": legend, "count": count, "counts": counts, "missing": missing,
         "marked": marks is not None, "shapes": shape_paths(base, shapes or []),
     }
-    # 左枠（凡例）の図形の行は、描画の順（軽い記号から）ではなく、凡例の順（○ △ × ？ －）で出す
-    data["shapeLegend"] = [[s["symbol"], s["color"]] for s in sorted(data["shapes"], key=lambda s: LEGEND_ORDER.index(s["symbol"]))]
+    if marks is not None:
+        # 左枠（凡例）は1記号1行。文字（四角）と図形（線）の両方を同じ行にまとめる。順は凡例の順（○ △ × ？ －。描画の順〈軽い記号から〉とは別）
+        shape_symbols = {s["symbol"] for s in data["shapes"]}
+        data["legend"] = [[LABELS[sym], SYMBOL_TEXT_COLORS[sym], sym in counts, sym in shape_symbols]
+                          for sym in LEGEND_ORDER if sym in counts or sym in shape_symbols]
     return data

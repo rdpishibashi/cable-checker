@@ -191,11 +191,6 @@ def symbol_counts(marks) -> Dict[str, int]:
     return counts
 
 
-def counts_label(counts: Dict[str, int]) -> str:
-    """開閉枠の見出しに付ける件数（例: `×1 ？0 △1 ○9`。0 の記号も出す。関連・対象外は出さない）。"""
-    return ' '.join(f'{sym}{counts.get(sym, 0)}' for sym in ('×', '？', '△', '○'))
-
-
 def drawing_refs(texts, uploaded_names) -> List[dict]:
     """展開接続図の文字から図中の参照 `(-xxx-xx…)` を拾い、アップロードした図面（405・393 の両方）との対応を返す。
 

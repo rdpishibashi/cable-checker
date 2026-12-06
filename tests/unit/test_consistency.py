@@ -573,10 +573,10 @@ def test_schematic_cell_states():
     ds = with_schematic(build())
     s, basis = cell(ds, 'sch')
     assert s == OK and SCH_NAME in basis
-    # パターンが当たらない → アップロードに無い
+    # パターンが当たらない → 入力ファイルに含まれていない
     ds = with_schematic(build(), pattern='EE****-999-**')
     s, basis = cell(ds, 'sch')
-    assert s == NG and 'アップロードに無い' in basis
+    assert s == NG and '入力ファイルに含まれていない' in basis
     # 当たるが、このケーブル番号の出現が無い
     ds = with_schematic(build(), occ=occurrence([], cable='M11111'))
     s, basis = cell(ds, 'sch')
@@ -591,11 +591,11 @@ def test_schematic_cell_states():
 
 
 def test_pattern_that_only_matches_a_393_drawing_is_not_a_schematic():
-    """接続図パターンが 393 の図面（製作図など）にだけ当たるとき、展開接続図は無い（アップロードに無い）。「読めない」ではない。"""
+    """接続図パターンが 393 の図面（製作図など）にだけ当たるとき、展開接続図は無い（入力ファイルに含まれていない）。「読めない」ではない。"""
     ds = with_schematic(build(), pattern='EE****-534-**')            # 製作図 EE3298-534-07D にだけ当たる
     by_name(ds, SCH_NAME)['kinds'] = ['展開接続図']
     s, basis = cell(ds, 'sch')
-    assert s == NG and 'アップロードに無い' in basis
+    assert s == NG and '入力ファイルに含まれていない' in basis
 
 
 def test_cable_only_in_a_schematic_gets_a_row_with_list_x():

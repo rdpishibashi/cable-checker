@@ -374,7 +374,8 @@ def test_cable_focus_m65206_acceptance(result):
     secs = cable_focus.focus(result, 'M65206', 'EE6892-610-01B')
     assert [(s['role'], s['drawing']) for s in secs] == [
         ('展開接続図', 'EE6892-610-01B'), ('ケーブル一覧表', 'EE6892-365-61C'), ('線番設定表', 'EE3298-634-07E'), ('ケーブル製作図', 'EE3298-534-07D')]
-    assert [cable_focus.counts_label(s['counts']) for s in secs] == ['×1 ？0 △1 ○9', '×0 ？0 △1 ○10', '×0 ？0 △2 ○8', '×1 ？0 △0 ○8']
+    counts = lambda c: ' '.join(f"{k}{c.get(k, 0)}" for k in '×？△○')                  # 件数は focus のデータに残る（見出し・viewer の左タイトルには付けない）
+    assert [counts(s['counts']) for s in secs] == ['×1 ？0 △1 ○9', '×0 ？0 △1 ○10', '×0 ？0 △2 ○8', '×1 ？0 △0 ○8']
     symbols = {s['drawing']: {(m['text'], m['symbol']) for m in s['marks']} for s in secs}
     assert ('(WH)', '×') in symbols['EE3298-534-07D'] and ('(BK)', '×') in symbols['EE6892-610-01B']
     assert ('ALS1', '△') in symbols['EE6892-365-61C'] and ('ALS1 R1', '△') in symbols['EE3298-634-07E']
@@ -385,7 +386,7 @@ def test_cable_focus_m65206_acceptance(result):
     # 「関連」（照合の範囲）は viewer に出さない。選ばなかった他のケーブル（M65202 など）の文字も白のまま
     legend = [l[0] for l in cable_preview.build_viewer_data(
         cable_preview.render_base_svg(_dxf_bytes('EE6892-610-01B')), 'x', secs[0]['marks'])['legend']]
-    assert legend == ['○ 一致', '△ 一致（根拠が弱い）', '× 不整合']
+    assert legend == ['一致', '一致（根拠が弱い）', '不整合']                     # 凡例は1記号1行・記号の文字は付けない（2026-12-06）
 
 
 def test_cable_focus_every_cable_of_every_schematic_has_matching_texts(result):

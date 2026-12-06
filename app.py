@@ -14,13 +14,15 @@ from model.cable_extractor import dedupe_by_name, is_dwg_filename, is_target_fil
 from model.consistency import KIND_FAB, KIND_LIST, KIND_SCHEMATIC, KIND_WIRE, SET_393, SET_405, run_check
 from model.consistency_output import EXCEL_FILENAME as CHECK_FILENAME
 from model.consistency_output import build_workbook as build_check_workbook
-from model.consistency_output import preview_sheets as check_preview_sheets
+from model.consistency_output import sheet_colors as check_sheet_colors
+from model.consistency_output import sheet_plan as check_sheet_plan
 from view import cable_viewer
-from view.preview_layout import column_widths, sheet_select_width
+from view.preview_layout import column_widths, sheet_select_width, style_frame
 
 st.set_page_config(page_title="Cable-checker", page_icon="🔌", layout="wide")
 
-CHECK_RESULT_KEY = 'check_result'  # {'sig': 入力の署名（405 の署名, 393 の署名）, 'result': run_check() の結果, 'errors': [...], 'xlsx': bytes}
+CHECK_RESULT_KEY = 'check_result'  # {'sig': 入力の署名（405 の署名, 393 の署名）, 'result': run_check() の結果, 'errors': [...], 'xlsx': {照合詳細を含む: bytes}}
+INCLUDE_DETAILS_KEY = 'include_details_check'  # チェックボックス「照合詳細を含む」（オフは基本の3シートだけ）
 SET_LABELS = {SET_405: '展開接続図（405）', SET_393: 'ケーブル図（393）'}
 SPINNER_TEXT = "図面を読み取っています…（図面の数によっては数十秒かかります）"
 SECTION_STATUS_TEXT = "結果をまとめています…"
@@ -110,8 +112,10 @@ def _render_header():
             "全角は半角にそろえます。「W No.」に続く番号は、番号の後ろの文字とラベルのすぐ下の文字を「備考」に入れます。同じ図面内の重複は1つにまとめます。"
             "ケーブルごとに記載している図面（展開接続図・ケーブル一覧表・線番設定表・ケーブル製作図）は「ケーブル記載図面」シートに出ます。",
             "",
-            "**Excelファイルの内容：** Summary／記号の説明／図面一覧／図面の関係／ケーブル抽出／ケーブル記載図面／整合性チェック／照合明細／"
-            "芯線照合／展開接続図／ケーブル一覧表／線番設定表／製作図の接続表／製作図の文字／図番パターン照合",
+            "**Excelファイルの内容：** 図面一覧／図面の関係／ケーブル記載図面／照合明細／図番パターン照合／展開接続図／ケーブル一覧表／"
+            "線番設定表／製作図の接続表／Summary／記号の説明。「ケーブル記載図面」には、ケーブルごとの備考と、展開接続図・ケーブル一覧表・"
+            "線番設定表・ケーブル製作図の不備（×・？・△ の照合の根拠）も出ます。「チェック結果」の「照合詳細を含む」をオフにすると、"
+            "図面一覧・図面の関係・ケーブル記載図面の3つだけを出します。",
         ]))
 
 
@@ -140,7 +144,7 @@ def _run_check(files_405, files_393, sig):
         result, errors = run_check([(f.name, f.getvalue()) for f in files_405],
                                    [(f.name, f.getvalue()) for f in files_393], progress=on_progress)
         status.caption(SECTION_STATUS_TEXT)
-        xlsx = build_check_workbook(result)
+        xlsx = {include: build_check_workbook(result, include_details=include) for include in (True, False)}
         status.empty()
     st.session_state[CHECK_RESULT_KEY] = {'sig': sig, 'result': result, 'errors': errors, 'xlsx': xlsx}
 
@@ -154,10 +158,10 @@ def _drawing_options(files_405, files_393):
     return options
 
 
-def _render_check_preview(result):
+def _render_check_preview(result, include_details):
     """出力する Excel の中身のプレビュー（シートの組み立ては `preview_sheets()`。ダウンロードする Excel と同じ関数）。
     シートを操作したら、枠を開いたままにする（on_change。無条件に開くと初回から開いてしまう）。"""
-    sheets = dict(check_preview_sheets(result))
+    sheets = {name: (frame, cable_rows) for name, frame, cable_rows in check_sheet_plan(result, include_details=include_details)}
     names = list(sheets)
     key, open_key = 'preview_sheet_check', 'preview_expanded_check'
 
@@ -166,10 +170,12 @@ def _render_check_preview(result):
 
     with st.expander("分析結果プレビュー", expanded=st.session_state.get(open_key, False)):
         sheet = st.selectbox("シートを選択", names, key=key, on_change=mark_expanded, width=sheet_select_width(names))
-        widths, table_width = column_widths(sheets[sheet])
+        frame, cable_rows = sheets[sheet]
+        widths, table_width = column_widths(frame)
         column_config = {col: st.column_config.Column(width=px) for col, px in widths.items()}
-        st.dataframe(sheets[sheet], width=table_width, hide_index=True, column_config=column_config,
-                     key='preview_table_check')
+        # Excel と同じ色（選んだシートだけ作る）。セル内の改行は st.dataframe では空白つなぎの1行に見える（Excel は改行・上詰め）
+        st.dataframe(style_frame(frame, check_sheet_colors(sheet, frame, cable_rows)), width=table_width, hide_index=True,
+                     column_config=column_config, key='preview_table_check')
 
 
 def _section_title(role, drawing, counts=None):
@@ -262,10 +268,12 @@ def _render_check_result(state, files_405, files_393):
                 "（ケーブル一覧表・線番設定表・ケーブル製作図のどれにも当たらず、一覧表の図面パターン〈製作図・接続図〉も指していません）")
     st.subheader("チェック結果")
     st.caption(_summary_caption(result))
-    _render_check_preview(result)
+    include_details = st.checkbox("照合詳細を含む", value=True, key=INCLUDE_DETAILS_KEY,
+                                  help="オフにすると、図面一覧・図面の関係・ケーブル記載図面の3つだけを出します（プレビューも Excel も）。")
+    _render_check_preview(result, include_details)
     _render_drawing_section(result, files_405, files_393)
     st.download_button(
-        "分析結果ダウンロード", data=state['xlsx'], file_name=CHECK_FILENAME,
+        "分析結果ダウンロード", data=state['xlsx'][include_details], file_name=CHECK_FILENAME,
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         type="primary", key='download_check',
     )

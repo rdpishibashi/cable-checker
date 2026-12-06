@@ -275,14 +275,13 @@ def test_unit_evidence_kinds_all_occur_in_the_real_data(result):
 
 def test_excel_matches_preview_and_has_all_rows(result):
     sheets = dict(preview_sheets(result))
-    # シートの並びと行数。ケーブル記載図面＝ケーブル 215（両方107・展開接続図だけ3・393 だけ105）、図面一覧＝129図面、ケーブル抽出＝405 の110＋393 の261
-    # （一覧表・線番設定表は表の W No. 列。2026-12-06）
+    # シートの並びと行数（2026-12-06 に ケーブル抽出・整合性チェック・芯線照合・製作図の文字 を削除。残るシートの行数は不変）。
+    # ケーブル記載図面＝ケーブル 215（両方107・展開接続図だけ3・393 だけ105。一覧表・線番設定表は表の W No. 列）、図面一覧＝129図面
     assert {k: len(v) for k, v in sheets.items()} == {
-        'Summary': 32, '記号の説明': LEGEND_ROWS, '図面一覧': 129, '図面の関係': 23, 'ケーブル抽出': 371, 'ケーブル記載図面': 215,
-        '整合性チェック': 228, '照合明細': 4372, '芯線照合': 791, '展開接続図': 658, 'ケーブル一覧表': 134, '線番設定表': 403,
-        '製作図の接続表': 457, '製作図の文字': 4672, '図番パターン照合': 174}
-    assert list(sheets) == ['Summary', '記号の説明', '図面一覧', '図面の関係', 'ケーブル抽出', 'ケーブル記載図面', '整合性チェック', '照合明細',
-                            '芯線照合', '展開接続図', 'ケーブル一覧表', '線番設定表', '製作図の接続表', '製作図の文字', '図番パターン照合']
+        '図面一覧': 129, '図面の関係': 23, 'ケーブル記載図面': 215, '照合明細': 4372, '図番パターン照合': 174, '展開接続図': 658,
+        'ケーブル一覧表': 134, '線番設定表': 403, '製作図の接続表': 457, 'Summary': 32, '記号の説明': LEGEND_ROWS}
+    assert list(sheets) == ['図面一覧', '図面の関係', 'ケーブル記載図面', '照合明細', '図番パターン照合', '展開接続図', 'ケーブル一覧表', '線番設定表',
+                            '製作図の接続表', 'Summary', '記号の説明']
     index = sheets['図面一覧']
     assert index.groupby('セット').size().to_dict() == {'展開接続図（405）': 23, 'ケーブル図（393）': 106}
     assert (index['備考'] == '照合に使っていない').sum() == 7 and index[index['備考'] != '照合に使っていない']['備考'].eq('').all()
@@ -290,9 +289,12 @@ def test_excel_matches_preview_and_has_all_rows(result):
     book = pd.read_excel(io.BytesIO(wb), sheet_name=None, keep_default_na=False)
     assert list(book) == list(sheets)
     for name, frame in sheets.items():
-        if name != '整合性チェック':                 # 2段見出し（行数が2行多く読まれる）
-            assert len(book[name]) == len(frame), name
-    assert len(book['整合性チェック']) == 228 + 1       # 2段目の見出し（項目名）が1行目のデータとして読まれる
+        assert len(book[name]) == len(frame), name
+    # 「照合詳細を含む」オフ: 照合明細より前の3シートだけ（中身はオンと同じ）
+    basic = dict(preview_sheets(result, include_details=False))
+    assert list(basic) == ['図面一覧', '図面の関係', 'ケーブル記載図面'] and all(basic[n].equals(sheets[n]) for n in basic)
+    assert list(pd.read_excel(io.BytesIO(build_workbook(result, include_details=False)), sheet_name=None)) == list(basic)
+    assert len(result['rows']) == 228 and len(result['wires']) == 791           # 芯線照合は結果のデータとして残る
 
 
 def _dxf_bytes(name):
@@ -576,14 +578,12 @@ def test_fab_wire_numbers_on_both_tables_and_connector_boxes_are_green_m06021(re
 def test_table_cables_come_from_the_w_no_column_m06004(result):
     """守るもの（ユーザー報告 2026-12-06。M06004）: 線番設定表 EE3298-637-50C の `W No. M06004` は M06004B の行の接続先欄にある参照で、記載ではない。
     一覧表・線番設定表のケーブルは表の W No. 列で数えるので、「ケーブル抽出」に 637-50C の M06004 は無く（M06004B はある）、
-    「ケーブル記載図面」の M06004 の線番設定表は EE3805-638-01D だけ。他の欄の参照（M39023A・M39023・M03496）・削除線（C35045・M65C85・M65A64）も数えず、
+    「ケーブル記載図面」の M06004 の線番設定表は EE3805-638-01D だけ（「ケーブル抽出」シートは 2026-12-06 に削除し、同じ抽出結果 `result['extracts']` で確かめる）。他の欄の参照（M39023A・M39023・M03496）・削除線（C35045・M65C85・M65A64）も数えず、
     1セルに2行ある M39946（639-43L）は数える。製作図・405 は文字抽出のまま。"""
     sheets = dict(preview_sheets(result))
-    ext = sheets['ケーブル抽出']
-    in_637 = set(ext[ext['図番'] == 'EE3298-637-50C']['ケーブル番号'])
-    assert 'M06004B' in in_637 and 'M06004' not in in_637
-    assert 'M39946' in set(ext[ext['図番'] == 'EE3298-639-43L']['ケーブル番号'])
-    assert 'M65C85' not in set(ext[ext['図番'] == 'EE3298-651-91B']['ケーブル番号'])
+    cables = {e['drawing_number']: {c['cable'] for c in e['cables']} for e in result['extracts']['393']}
+    assert 'M06004B' in cables['EE3298-637-50C'] and 'M06004' not in cables['EE3298-637-50C']
+    assert 'M39946' in cables['EE3298-639-43L'] and 'M65C85' not in cables['EE3298-651-91B']
     rec = sheets['ケーブル記載図面'].set_index('ケーブル番号')
     assert rec.loc['M06004', '線番設定表'] == 'EE3805-638-01D'
     assert 'M03496' not in rec.index and 'C35045' not in rec.index and 'M39023A' not in rec.index
@@ -620,3 +620,62 @@ def test_wire_table_is_found_by_the_w_no_column_when_the_fab_note_has_none_m0600
     assert row_of(result, 'M39038')['cells']['図面の対応｜線番設定表'] == '×'
     rel = {r[0]: r for r in consistency.drawing_relations(result['drawings'])}
     assert 'EE3805-638-01D' in rel['EE6888-650-01C'][2]
+
+
+def test_cable_drawings_sheet_shows_remarks_defects_and_the_yellow_status_m06004_m65206_m39012(result):
+    """守るもの（ユーザー依頼 2026-12-06）: ケーブル記載図面の備考・4つの不備の欄。不備は照合明細の比較のうち × ・？・△ だけを `項目: 図面の種別 記号 根拠` で載せ、
+    ○ の比較（`端末2 ユニット` の線番設定表 ○ など）は載せない。M06004: 線番設定表不備は `W No. 列で特定（EE3805-638-01D）`（△）、ケーブル一覧表不備は ×。
+    M65206: ケーブル製作図不備 `芯線 色: 展開接続図 × 合わない: (WH)`。一覧表の行が2つの M39012 は各行の頭に `EE6892-339-51C 行23 `・`行24 `。
+    不備のあるケーブルは 120、不備の欄 172、最大 1819 文字（Excel の1セルの上限 32767 に収まる）。区分の色: 展開接続図はあるが揃っていない68行は黄（青から変更）。"""
+    from model import consistency_output as out
+    rows = {r['cable']: r for r in out.cable_drawing_rows(result)}
+    defects = out.cable_defects(result)
+    assert len(defects) == 120 and sum(len(v) for v in defects.values()) == 172
+    assert max(len(t) for v in defects.values() for t, _ in v.values()) < 32767
+    m6004 = rows['M06004']['defects']
+    assert m6004['線番設定表不備'] == ('線番設定表 図面の特定: 線番設定表 △ W No. 列で特定（EE3805-638-01D）', '△')
+    assert m6004['ケーブル一覧表不備'][1] == '×' and '端末1 機器符号: 線番設定表 × 対応する行が無い' in m6004['ケーブル一覧表不備'][0]
+    assert '展開接続図不備' not in m6004 and 'ケーブル製作図不備' not in m6004
+    m65206 = rows['M65206']['defects']
+    assert m65206['ケーブル製作図不備'] == ('芯線 色: 展開接続図 × 合わない: (WH)', '×')
+    assert m65206['ケーブル一覧表不備'] == ('端末2 ユニット: 線番設定表 △ 近似（EE3298-634-07E 表1 行5 ALS1 R1）\n端末2 ユニット: 展開接続図 △ 近傍（ALS1 R1、33）', '△')
+    lines = defects['M39012']['ケーブル一覧表不備'][0].split('\n')
+    assert lines[0].startswith('EE6892-339-51C 行23 ') and any(x.startswith('EE6892-339-51C 行24 ') for x in lines)
+    assert 'M99999' not in defects and not any(c for c in defects if c not in rows)
+    from collections import Counter
+    assert Counter(r['status'] for r in rows.values()) == {'no405': 105, 'with405': 68, 'all': 39, '405only': 3}
+    assert out.CABLE_STATUS_COLORS['with405'] == out.CABLE_STATUS_COLORS['no405'] == ('#FFF6D5', '#9C6500')
+    assert (rows['M65206']['remark'], rows['M06004']['remark']) == ('ACCESSORY CABLE', '')                 # 備考は抽出結果の備考（重複なし）
+    assert sum(bool(r['remark']) for r in rows.values()) == 13 and set(r['remark'] for r in rows.values()) == {'', 'ACCESSORY CABLE', '(CC050VZRB)'}
+
+
+def test_multi_values_are_one_per_line_top_aligned_and_drawing_columns_are_one_drawing_wide(result):
+    """守るもの（ユーザー指示 2026-12-06）: 全シートの複数データは改行（`、`・` | `・`,` で並べない）、Excel のデータセルは上詰め、図番の列の幅は図番1つ分（14 文字＋2）。
+    M39012 の製作図 EE3298-539-02C・EE3298-574-67A は1セルに2行、ケーブル一覧表の `LSSET,LSOP | OSSPD,CATHODE UP` は組ごとに改行（組の中の `,` は残す）、
+    照合明細の判断根拠は比較ごとに1行。プレビューの色は Excel の塗りと同じ定義（`sheet_colors()`）。"""
+    import openpyxl
+    from model import consistency_output as out
+    sheets = dict(preview_sheets(result))
+    rec = sheets['ケーブル記載図面'].set_index('ケーブル番号')
+    assert rec.loc['M39012', 'ケーブル製作図'] == 'EE3298-539-02C\nEE3298-574-67A'
+    lst = sheets['ケーブル一覧表']
+    assert 'LSSET,LSOP\nOSSPD,CATHODE UP' in set(lst['端末1_ユニット'])
+    detail = sheets['照合明細']
+    row = detail[(detail['ケーブル番号'] == 'M06004') & (detail['項目'] == '端末1 機器符号')].iloc[0]
+    assert row['判断根拠'].split('\n')[:2] == ['線番設定表 × 対応する行が無い（このケーブルの行: 表1 行10）', '展開接続図 ○ 一致']
+    for name, frame in sheets.items():                                 # 区切りで並べた複数データが残っていない（図番のリスト・` | `）
+        for column in ('展開接続図', 'ケーブル一覧表', '線番設定表', 'ケーブル製作図', '参照した図面', '当たった図面', '端末1_ユニット', '端-_領域', '端+_機器'):
+            if column in frame.columns:
+                assert not frame[column].astype(str).str.contains('、| \\| ', regex=True).any(), (name, column)
+    for column in ('一覧表の値', '線番設定表の値', '製作図の値', '展開接続図の値'):                     # 区切りだけ（`、、、、`）の値は空にする
+        assert not detail[column].astype(str).str.fullmatch(r'[、,／ |]+').any(), column
+    assert {'線番設定表 *1,*2,*3', '製作図 *1,*2,*3'} <= set(detail['線番設定表の値']) | set(detail['製作図の値'])      # ラベルの後ろに並ぶ値は改行しない
+    book = openpyxl.load_workbook(io.BytesIO(build_workbook(result)))
+    assert all(c.alignment.vertical == 'top' for ws in book.worksheets for row in ws.iter_rows(min_row=2, max_row=min(ws.max_row, 40)) for c in row)
+    ws = book['ケーブル記載図面']
+    header = [c.value for c in ws[1]]
+    for name in ('展開接続図', 'ケーブル一覧表', '線番設定表', 'ケーブル製作図'):
+        width = next(d.width for d in ws.column_dimensions.values() if d.min <= header.index(name) + 1 <= d.max)
+        assert 16 <= width < 17, (name, width)
+    colored = out.sheet_colors('照合明細', detail)
+    assert len(colored) == sum(s in out.SYMBOL_COLORS for s in detail['判定']) * len(detail.columns)

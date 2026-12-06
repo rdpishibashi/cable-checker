@@ -1326,7 +1326,7 @@ def check_consistency(drawings):
 
     Returns:
         {'rows': [{'ケーブル番号', '一覧表の図番', '一覧表の行', '不整合数', '要確認数', 'cells': {列名: 記号}, 'links': {列名: 照合明細の通し番号}}],
-         'details': [照合明細の行],            # 整合性チェックの全セルに1行ずつ（線番設定表だけ3行）
+         'details': [照合明細の行],            # 整合性チェックの全セルに1行ずつ（線番設定表だけ3行）。`comparisons`（[(図面の種別, 記号, 根拠)]）も持つ（出力の不備の欄が使う）
          'wires': [芯線照合の行],
          'drawings': drawings, 'unused': [照合に使っていない図面の図番]}
         行の並びはケーブル番号→一覧表の図番→一覧表の行。一覧表に無いケーブル（線番設定表・展開接続図にだけある）は
@@ -1377,7 +1377,7 @@ def check_consistency(drawings):
                     'ケーブル番号': cable, '一覧表の図番': list_name, '一覧表の行': row_no or '', '項目': c.label, '判定': c.symbol,
                     '一覧表の値': c.values.get('一覧表', ''), '線番設定表の値': c.values.get('線番設定表', ''),
                     '製作図の値': c.values.get('製作図', ''), '展開接続図の値': c.values.get('展開接続図', ''),
-                    '判断根拠': c.basis, '参照した図面': '、'.join(c.sources)})
+                    '判断根拠': c.basis, '参照した図面': '、'.join(c.sources), 'comparisons': list(c.comparisons)})
         out['不整合数'], out['要確認数'] = int(n_ng), int(n_unread)
         rows.append(out)
 
@@ -1466,10 +1466,3 @@ def drawing_relations(drawings):
     return [(name, *(sorted(x) for x in related.get(name, [set(), set(), set()])))
             for name in sorted(d['drawing_number'] for d in drawings if d['set'] == SET_405)]
 
-
-def fab_text_rows(drawings):
-    """照合 2 が探す対象の製作図の文字。製作図のパターンに当たった図面と、線番/PIN の表がある図面。"""
-    hit = {name for r in pattern_resolutions(drawings) if r['図面種別'] == '製作図'
-           for name in r['当たった図面'].split('、') if name}
-    return [(d['drawing_number'], t) for d in sorted(drawings, key=lambda d: d['drawing_number'])
-            if d['drawing_number'] in hit or KIND_FAB in d['kinds'] for t in d.get('fab_texts', [])]

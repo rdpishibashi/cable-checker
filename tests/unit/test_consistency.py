@@ -211,6 +211,24 @@ def test_fab_pattern_ng_cases(mutate, expect):
     assert s == NG and expect in basis
 
 
+def test_partly_matched_fab_patterns_keep_the_cell_ng_but_the_matched_drawing_is_used_and_marked_green_m65219():
+    """守るもの（ユーザー決定 2026-12-06。EE6892-365-61C の M65219: `EE****-525-10 | EE6882-525-01`）: 一覧表の製作図パターンの一部だけが外れても、
+    製作図のセルは × のまま（根拠に外れたパターンと、照合に使う図面）。ちょうど1件に当たった図面は、部品種別・線番設定表などの照合に使う。
+    viewer は一覧表の製作図パターンを値ごとに色分けする（当たったものは ○、外れたものは ×）。以前は1つでも外れると製作図が特定できない扱いで、すべて ×・－ になった。"""
+    ds = build()
+    row = by_name(ds, LIST_NAME)['list_rows'][0]
+    row['製作図パターン'] = 'EE****-999-99 | EE****-534-07'
+    row['_refs'] = {'製作図パターン': [('EE****-999-99', (1.0, 3.0)), ('EE****-534-07', (1.0, 2.0))]}
+    s, basis = cell(ds, 'fab')
+    assert s == NG and 'EE****-999-99: 0件' in basis and f'照合には {FAB_NAME} を使う' in basis
+    assert sym(ds, 'p1') == OK and sym(ds, 'wire') == OK                         # 当たった製作図で部品種別・線番設定表を照合する
+    marks = {m['text']: m['symbol'] for m in run(ds)[1]['marks'] if m['item'] == '図面の対応｜製作図' and m['drawing'] == LIST_NAME}
+    assert marks == {'EE****-999-99': NG, 'EE****-534-07': OK}
+    assert run(ds)[1]['focus']['fabs'] == [FAB_NAME]
+    row['製作図パターン'] = 'EE****-999-99'                                     # すべて外れれば、今までどおり製作図は特定できない
+    assert sym(ds, 'fab') == NG and sym(ds, 'p1') == NA
+
+
 def test_pattern_star_matches_any_character_and_revision_letter_is_optional():
     ds = build()
     by_name(ds, LIST_NAME)['list_rows'][0]['製作図パターン'] = 'EE3298-534-07D'   # 改訂記号つきの完全指定
@@ -476,6 +494,25 @@ def test_device_code_fab_match_supports_wildcard_and_needs_all_values():
     assert '製作図' not in cell(ds, 'c1')[1]
 
 
+def test_fab_with_the_same_device_code_turns_the_schematic_ng_into_a_weak_match_but_not_another_units_terminal():
+    """守るもの（ユーザー決定 2026-12-06）: 製作図に一覧表の機器符号と同じ文字があるとき、展開接続図の機器符号の比較が × なら `製作図に同じ機器符号` の △ にする。
+    製作図は ○ のまま、viewer は展開接続図の端の名前を黄にする。展開接続図が ○ のものは変えない。別のユニットの端子（括弧の語が食い違う ×）は △ にしない。"""
+    zz9 = end('box', 'ZZ9', '1', regions=['RACK'])
+    zz9['_refs'] = {'name': (7.0, 8.0)}
+    ds = with_schematic(build(), wires=[wire(zz9, end('box', 'CN1', 'A'))])
+    by_name(ds, FAB_NAME)['fab_text_refs'] = _fab_refs('TBR1B')
+    res, row = run(ds)
+    basis = res['details'][row['links'][COL['c1']]]['判断根拠']
+    assert row['cells'][COL['c1']] == WEAK and '製作図 ○' in basis and '展開接続図 △ 製作図に同じ機器符号（合わない（ZZ9））' in basis
+    sch = [m for m in row['marks'] if m['drawing'] == SCH_NAME and m['item'] == '端末1｜機器符号']
+    assert [(m['text'], m['symbol']) for m in sch] == [('ZZ9', WEAK)]
+    ds2 = with_schematic(build())                                                 # 展開接続図が ○（TBR1B）のものは ○ のまま
+    by_name(ds2, FAB_NAME)['fab_text_refs'] = _fab_refs('TBR1B')
+    assert '製作図に同じ機器符号' not in cell(ds2, 'c1')[1]
+    res, row = other_unit_result('DC PS1 (SLAVE)', 'DC PS1 R1(MASTER) (GEXUS15)', fab_texts=('OUTPUT',))
+    assert row['cells'][COL['c1']] == NG and '別のユニットの端子' in res['details'][row['links'][COL['c1']]]['判断根拠']
+
+
 # ---------------------------------------------------------------- 線番設定表との照合（端末のユニット・機器符号・モジュール）
 
 def test_unit_must_match_the_wire_table_destination_and_prefix_is_weak():
@@ -700,6 +737,79 @@ def test_near_text_is_only_for_unread_cells(code, symbol):
     assert not any(m['anchor'] == (1.0, 2.0) for m in row['marks'])
 
 
+def near_unit_result(near_texts, unit='ALS1', module='R1', region=None, **row):
+    """端末2 のユニット・モジュールの近くの文字のテスト。region=None なら端のラベルが読めない（ユニット・モジュールが ？）、
+    region があれば端末2（`+` 側）の領域がそれ（ユニットが合わなければ ×）。"""
+    if region is None:
+        wires = [wire(end('box', None, 'A'), end('box', None, 'B'))]
+    else:
+        wires = [wire(end('circle', 'TBR1B', '1', regions=['RACK']), end('box', 'CN1', 'A', regions=[region]))]
+    occ = occurrence(wires)
+    occ['_near_texts'] = near_texts
+    return run(with_schematic(build(), occ=occ, row={'端末2_ユニット': unit, '端末2_モジュール': module, **row}))
+
+
+def _basis(res, row, key):
+    return res['details'][row['links'][COL[key]]]['判断根拠']
+
+
+@pytest.mark.parametrize('text, module, expect', [
+    ('ALS1 R1\n(GEXUS-ARC2)', 'R1', True),          # 括弧の補足を除くと ALS1＋R1 に前方一致
+    ('ALS1 R19', 'R1', True),                         # 前方一致（接続先＋モジュールの連結が先頭から一致）
+    ('ALS1 R2', 'R1', False),                         # モジュールが違う
+    ('ALS1 R1', '', False),                           # モジュールが無ければ連結の前方一致は使わない（従来の完全一致だけ）
+    ('XALS1 R1', 'R1', False),                        # 先頭からでなければ当たらない
+])
+def test_unreadable_unit_and_module_take_a_nearby_text_that_starts_with_unit_plus_module(text, module, expect):
+    """守るもの（ユーザー決定 2026-12-06。EE6892-365-61C の M65209・EE6892-365-62G の M65238/M65239）: ユニットとモジュールが ？ のとき、ケーブル記号の近くに
+    `接続先＋Module No.` の連結に**前方一致**する文字（括弧の補足を除いて比べる）があれば、両方のセルを `近くに前方一致の文字` の △ にし、viewer はその文字を黄にする。"""
+    res, row = near_unit_result([near(text, 50.0)], module=module)
+    got = row['cells'][COL['u2']] == WEAK
+    assert got is expect
+    if expect:
+        assert row['cells'][COL['m2']] == WEAK
+        assert '近くに前方一致の文字（' in _basis(res, row, 'u2') and '近くに前方一致の文字（' in _basis(res, row, 'm2')
+        assert {(m['item'], m['symbol']) for m in row['marks'] if m['anchor'] == (1.0, 2.0)} == {('端末2｜ユニット', WEAK), ('端末2｜モジュール', WEAK)}
+    else:
+        assert row['cells'][COL['u2']] == UNREAD
+
+
+def test_nearby_text_with_a_different_parenthesized_word_is_not_a_match_for_the_unit_and_module():
+    """守るもの: 一覧表のユニット名と近くの文字の両方に括弧の語があり共通の語が無い（SLAVE と MASTER）なら、前方一致でも当てない（別のユニット）。"""
+    res, row = near_unit_result([near('DC PS1 R1(MASTER)\n(GEXUS15)', 40.0)], unit='DC PS1 (SLAVE)', module='R1')
+    assert row['cells'][COL['u2']] == UNREAD
+    res, row = near_unit_result([near('DC PS1 R1(MASTER)\n(GEXUS15)', 40.0)], unit='DC PS1 (MASTER)', module='R1')
+    assert row['cells'][COL['u2']] == WEAK and row['cells'][COL['m2']] == WEAK
+
+
+def test_unit_ng_with_the_same_text_nearby_becomes_weak_and_the_module_too_m65213():
+    """守るもの（ユーザー決定 2026-12-06。EE6892-365-61C の M65213 の端末2）: ユニットの展開接続図の比較が × でも、ケーブル記号の近くに `接続先`（または `接続先＋モジュール`）と
+    括弧の補足を除いて一致する文字があれば、その × を `近くに同じ文字（文字、距離 n。元の根拠）` の △ にする。`接続先＋モジュール` で当たったときは、モジュールも △。"""
+    res, row = near_unit_result([near('ALS1 R1\n(GEXUS-ARC2)', 60.0)], region='RACK')
+    assert row['cells'][COL['u2']] == WEAK and row['cells'][COL['m2']] == WEAK
+    assert '近くに同じ文字（ALS1 R1/(GEXUS-ARC2)、距離 60。合わない' in _basis(res, row, 'u2').replace('\n', '/')
+    assert '×' not in _basis(res, row, 'u2').split('展開接続図')[-1]
+    assert {(m['item'], m['symbol']) for m in row['marks'] if m['anchor'] == (1.0, 2.0)} == {('端末2｜ユニット', WEAK), ('端末2｜モジュール', WEAK)}
+    res, row = near_unit_result([near('ALS1', 60.0)], module='', region='RACK')       # 接続先だけで一致（モジュール無し）
+    assert row['cells'][COL['u2']] == WEAK and row['cells'][COL['m2']] == NA
+    res, row = near_unit_result([near('ALS1 R1', 60.0)], module='R1', region='RACK')
+    assert row['cells'][COL['m2']] == WEAK
+    res, row = near_unit_result([near('ALS1', 60.0)], module='R1', region='RACK')      # 接続先だけの文字ではモジュールは △ にしない
+    assert row['cells'][COL['u2']] == WEAK and row['cells'][COL['m2']] != WEAK
+
+
+def test_unit_ng_stays_ng_for_a_parenthesis_mismatch_for_other_values_and_for_the_device_code():
+    """守るもの: × のまま — ①括弧の語の食い違いによる ×（M65214。ユーザーが赤のままと決めた）②ユニットの値が複数のとき、近くに文字が無い値の ×（M39052 の `各センサ`。
+    当たった値の × だけが △ になる）③機器符号の ×（この規則はユニットだけ）。"""
+    res, row = near_unit_result([near('DC PS1 R1(MASTER)', 40.0)], unit='DC PS1 (SLAVE)', module='R1', region='DC PS1 R1(MASTER) (GEXUS15)')
+    assert row['cells'][COL['u2']] == NG and '近くに同じ文字' not in _basis(res, row, 'u2')
+    res, row = near_unit_result([near('ALS1', 60.0)], unit='ALS1 | SENSORS', module='', region='RACK')
+    basis = _basis(res, row, 'u2')
+    assert row['cells'][COL['u2']] == NG and 'ALS1: 近くに同じ文字' in basis.replace('\n', '') and 'SENSORS: 合わない' in basis
+    res, row = near_unit_result([near('CN9', 10.0)], region='RACK', **{'端末2_機器符号': 'CN9'})
+    assert row['cells'][COL['c2']] == NG and '近くに同じ文字' not in _basis(res, row, 'c2')
+
+
 def test_direction_unknown_makes_unit_and_module_unread():
     ds = with_schematic(build(), row={'端末1_機器符号': 'ZZ9', '端末2_機器符号': 'YY8', '端末2_モジュール': 'R1'})
     s, basis = cell(ds, 'u1')
@@ -748,7 +858,7 @@ def test_nearby_label_counts_when_the_terminals_own_unit_name_is_within_range_ev
     assert s == NG and 'HEATER2' in basis
 
 
-def other_unit_result(list_unit, region):
+def other_unit_result(list_unit, region, fab_texts=()):
     """端末1（`-` 側）の機器符号 OUTPUT・ユニット list_unit。展開接続図の端は OUTPUT、領域 region（端の名前と端末の枠に `_refs`・`_shape` を置く）。"""
     e = end('box', 'OUTPUT', '-', regions=[region])
     e['_refs'] = {'name': (7.0, 8.0), 'regions': {region: (7.0, 9.0)}}
@@ -758,6 +868,8 @@ def other_unit_result(list_unit, region):
     occ['_leader'] = [[(20.0, 20.0), (30.0, 20.0)]]                                  # このケーブルのラベルからの引出線
     occ['_symbols'] = [{'shape': 'ellipse', 'box': (1.0, 1.0, 2.0, 2.0)}]            # 矢印が指した記号
     occ['wires'][0]['_path'] = [[(0.0, 5.0), (9.0, 5.0)]]
+    if fab_texts:
+        by_name(ds, FAB_NAME)['fab_text_refs'] = _fab_refs(*fab_texts)
     return run(ds)
 
 

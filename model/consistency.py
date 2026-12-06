@@ -92,6 +92,8 @@ B_NO_ROW = '対応する行が無い'
 B_EMPTY = '値が空'
 B_BY_WNO = 'W No. 列で特定'
 B_NEAR_TEXT = '近くに同じ文字'
+B_NEAR_PREFIX = '近くに前方一致の文字'
+B_FAB_SAME_CODE = '製作図に同じ機器符号'
 B_PAREN_MISMATCH = '括弧の中が違う'
 B_OTHER_UNIT = '別のユニットの端子'
 
@@ -440,9 +442,15 @@ def _chain(row, by_name):
     cable = row['ケーブル番号']
     fab_patterns = _values(row.get('製作図パターン'))
     ch = {'fab_patterns': fab_patterns, 'fabs': [], 'fab_problem': None, 'notes': [], 'wires': [], 'wire_problem': None, 'wire_by_wno': False}
+    ch['fab_symbols'] = {}
     if fab_patterns:
         ch['fabs'], ch['fab_problem'] = _resolve_all(fab_patterns, fab_pattern_regex, by_name)
-    ch['fab_ok'] = bool(fab_patterns) and ch['fab_problem'] is None
+        # パターンごとの結果（viewer の一覧表の製作図パターンを値ごとに色分けする）。ちょうど1件で文字のある図面に当たれば ○、それ以外は ×
+        for p in fab_patterns:
+            hits = _resolve(fab_pattern_regex(p), by_name)
+            ch['fab_symbols'][_nfkc_squash(p)] = OK if len(hits) == 1 and not hits[0]['no_text'] else NG
+    # 一部のパターンが外れても、ちょうど1件に当たった図面は照合に使う（M65219: `EE****-525-10 | EE6882-525-01`）。製作図のセルは、外れたパターンがあれば × のまま
+    ch['fab_ok'] = bool(ch['fabs'])
     if ch['fab_ok']:
         ch['notes'] = [p for d in ch['fabs'] for p in d['fab_notes']]
     if ch['notes']:
@@ -770,6 +778,12 @@ def _terminal_cells(ctx, row, i, sel, mine, pick, fabs=(), fab_ok=False):
             code_cell.source(*(d['drawing_number'] for d in fabs))
             code_cell.value('製作図', '、'.join(codes))
             code_cell.add('製作図', OK, B_MATCH)
+            # 製作図に同じ機器符号があれば、展開接続図の × は根拠の弱い一致 △ にする（別のユニットの端子は、端子を採らない × なので除く）
+            weak = [x for x in code_cell.comparisons if x[0] == '展開接続図' and x[1] == NG and B_OTHER_UNIT not in x[2]]
+            if weak:
+                code_cell.comparisons = [x for x in code_cell.comparisons if x not in weak]
+                for x in weak:
+                    code_cell.add('展開接続図', WEAK, f'{B_FAB_SAME_CODE}（{x[2]}）')
     if not units:
         unit_cell.comparisons = []
         unit_cell.note = B_EMPTY
@@ -1170,12 +1184,15 @@ def _correspondence_cells(ctx, row, ch, list_name, pick):
     fab_cell = _Cell('製作図').value('一覧表', SEP.join(ch['fab_patterns']))
     if not ch['fab_patterns']:
         fab_cell.note = '製作図パターンが空'
-    elif ch['fab_ok']:
+    elif ch['fab_problem'] is None:
         names = '、'.join(d['drawing_number'] for d in ch['fabs'])
         fab_cell.add('製作図', OK, f'パターン {len(ch["fab_patterns"])}件が各1件に当たる（{names}）').value('製作図', names)
         fab_cell.source(*(d['drawing_number'] for d in ch['fabs']))
     else:
-        fab_cell.add('製作図', NG, f'パターン {ch["fab_problem"]}')
+        used = '、'.join(d['drawing_number'] for d in ch['fabs'])
+        fab_cell.add('製作図', NG, f'パターン {ch["fab_problem"]}' + (f'（照合には {used} を使う）' if used else ''))
+        if used:
+            fab_cell.value('製作図', used)
         fab_cell.source(*(d['drawing_number'] for d in ch['fabs']))
 
     w_fig, w_row, w_note = _Cell('線番設定表 図面の特定'), _Cell('線番設定表 記載'), _Cell('線番設定表 注記の製作図')
@@ -1274,7 +1291,13 @@ def _near_text_hints(row, i, pick, unit_cell, mod_cell, code_cell):
     """端末 i のユニット・モジュール・機器符号が「？ 読めない」のとき、展開接続図の**このケーブルのすべての出現**のケーブル記号の中心から半径内
     （`schematic_reader.NEAR_TEXT_RADIUS`）に、一覧表の値と同じ文字（完全一致。NFKC・空白・大小文字を無視。`GND` を含む値は除く）があれば、
     そのセルの展開接続図の「？」の比較を「近くに同じ文字」の △（一致だが根拠が弱い）に置き換え、viewer 用に `cell.near` へ入れる。
-    同じ文字（基準点）が複数の出現から見つかったら最も近い距離。照合に使わない出現（`#1780` のような `]` 形の記号）の近くも探す。"""
+    同じ文字（基準点）が複数の出現から見つかったら最も近い距離。照合に使わない出現（`#1780` のような `]` 形の記号）の近くも探す。
+
+    ユニット・モジュールにはさらに2つ（括弧の語が食い違う文字は当てない）:
+    ・ユニットまたはモジュールが ？ で、モジュールがあるとき、`接続先＋モジュール` に**前方一致**する文字（括弧の補足を除いて比べる。`DC PS1 (MASTER)`＋`R1` と `DC PS1 R1(MASTER) (GEXUS15)`）
+      があれば、その ？ を `近くに前方一致の文字` の △ にする。
+    ・ユニットの展開接続図の比較が × のとき（括弧の語の食い違いによる × は除く）、`接続先` または `接続先＋モジュール` に**括弧を除いて一致**する文字があれば、その × を
+      `近くに同じ文字（…。元の根拠）` の △ にする。複数のユニットの値は、その × を出した値ごとに探す。`接続先＋モジュール` で当たったときは、モジュールに展開接続図の比較が無ければそれも △。"""
     if pick is None:
         return
     best = {}
@@ -1301,6 +1324,60 @@ def _near_text_hints(row, i, pick, unit_cell, mod_cell, code_cell):
             for t in found:
                 cell.add('展開接続図', WEAK, f"{B_NEAR_TEXT}（{t['text']}、距離 {round(t['dist'])}）")
                 cell.near.append({'text': t['text'], 'anchor': t['anchor']})
+    _near_unit_hints(row, i, near, unit_cell, mod_cell)
+
+
+def _near_unit_hints(row, i, near, unit_cell, mod_cell):
+    """`_near_text_hints` のユニット・モジュールの2つの規則（接続先＋モジュールの前方一致 ？→△、括弧を除いた一致 ×→△）。"""
+    units = _values(row.get(f'端末{i}_ユニット'))
+    m = _module_key(row.get(f'端末{i}_モジュール') or '')
+
+    def texts(u, concat_only, exact):
+        """一覧表のユニット名 u に当たる近くの文字（括弧の語が食い違うものを除く）。Returns: [(文字, 接続先＋モジュールで当たったか)]。"""
+        key = _unit_key(u)
+        if not key or 'GND' in key:
+            return []
+        lw = _paren_words(u)
+        out = []
+        for t in near:
+            nk, nw = _unit_key(t['text']), _paren_words(t['text'])
+            if lw and nw and not (lw & nw):
+                continue
+            by_concat = bool(m) and (nk == key + m if exact else nk.startswith(key + m))
+            by_unit = not concat_only and nk == key
+            if by_concat or by_unit:
+                out.append((t, by_concat))
+        return out
+
+    def swap(cell, drop, found, word, prefix, note=''):
+        cell.comparisons = [x for x in cell.comparisons if x not in drop]
+        for t, _ in found:
+            cell.add('展開接続図', WEAK, f"{prefix}{word}（{t['text']}、距離 {round(t['dist'])}{note}）")
+            if not any(h['anchor'] == t['anchor'] for h in cell.near):
+                cell.near.append({'text': t['text'], 'anchor': t['anchor']})
+
+    # ？ のユニット・モジュール: 接続先＋モジュールに前方一致する文字
+    if m and UNREAD in (unit_cell.symbol, mod_cell.symbol):
+        found = [x for u in units for x in texts(u, True, False)]
+        for cell in (unit_cell, mod_cell):
+            if found and cell.symbol == UNREAD:
+                swap(cell, [x for x in cell.comparisons if x[0] == '展開接続図' and x[1] == UNREAD], found, B_NEAR_PREFIX, '')
+    # × のユニット: 括弧を除いて一致する文字（× を出した値ごと）
+    ng = [x for x in unit_cell.comparisons if x[0] == '展開接続図' and x[1] == NG and B_PAREN_MISMATCH not in x[2]]
+    by_concat = []
+    for x in ng:
+        for u in units:
+            if len(units) == 1 or x[2].startswith(f'{u}: '):
+                found = texts(u, False, True)
+                if found:
+                    prefix = '' if len(units) == 1 else f'{u}: '
+                    swap(unit_cell, [x], found, B_NEAR_TEXT, prefix, '。' + (x[2][len(prefix):] if prefix else x[2]))
+                    by_concat += [t for t, c in found if c]
+    if by_concat and not any(k == '展開接続図' for k, _s, _b in mod_cell.comparisons):
+        for t in by_concat:
+            mod_cell.add('展開接続図', WEAK, f"{B_NEAR_TEXT}（{t['text']}、距離 {round(t['dist'])}）")
+            if not any(h['anchor'] == t['anchor'] for h in mod_cell.near):
+                mod_cell.near.append({'text': t['text'], 'anchor': t['anchor']})
 
 
 def _evaluate_row(ctx, list_name, row):

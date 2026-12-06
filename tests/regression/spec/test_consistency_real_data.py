@@ -27,6 +27,7 @@ import os
 import pandas as pd
 import pytest
 
+from model import consistency
 from model.consistency import ITEM_COLUMNS, SYMBOLS, analyze_drawing, pattern_resolutions, run_check
 from model.consistency_output import build_workbook, preview_sheets
 from model.legend import legend_rows
@@ -43,23 +44,24 @@ DATA_405_DIR = os.path.join(PROJECT, 'sample-dxf', 'dataset', 'ME25-7103-0_Cu_R1
 # 項目ごとの記号の件数 (○, △, ×, ？, －)。全 228 行＝一覧表の行134＋一覧表に無いケーブル94
 # （一覧表の行以外は、一覧表が × で、ほかの項目は －）。部品種別・ケーブル種類の × が多いのは、一覧表の値が図面に文字どおりには
 # 無いため（BOM 化・汎用図面の「一覧表参照」）。分布が変わったら、旧版との行ごとの比較で変化が意図した箇所だけと確かめてから更新する
-# （変更の経緯は docs/VERSION_HISTORY.md）。
+# （変更の経緯は docs/VERSION_HISTORY.md）。2026-12-06: 製作図の注記に線番設定表が無い7行（M06004・M06006・M39012・M39047・M39048・M39056・M39059）が
+# W No. 列で特定した線番設定表を使うようになり、線番設定表の △ が 7 件、端末の機器符号・ユニット・芯数が変わった（ユーザー決定。× が増えてよい）。
 EXPECTED_DISTRIBUTION = {
     '図面の対応｜一覧表': (134, 0, 94, 0, 0),
     '図面の対応｜製作図': (133, 0, 1, 0, 94),
-    '図面の対応｜線番設定表': (38, 0, 2, 0, 188),
+    '図面の対応｜線番設定表': (38, 7, 2, 0, 181),
     '図面の対応｜展開接続図': (119, 0, 15, 0, 94),
-    '端末1｜ユニット': (43, 37, 16, 21, 111),
+    '端末1｜ユニット': (43, 37, 17, 20, 111),
     '端末1｜モジュール': (5, 0, 0, 11, 212),
-    '端末1｜機器符号': (101, 0, 11, 17, 99),
+    '端末1｜機器符号': (99, 0, 14, 16, 99),
     '端末1｜部品種別': (33, 0, 100, 0, 95),
-    '端末2｜ユニット': (52, 23, 7, 21, 125),
+    '端末2｜ユニット': (50, 23, 10, 21, 124),
     '端末2｜モジュール': (7, 0, 0, 11, 210),
-    '端末2｜機器符号': (85, 0, 10, 18, 115),
+    '端末2｜機器符号': (82, 0, 13, 18, 115),
     '端末2｜部品種別': (36, 0, 85, 0, 107),
     'ケーブル｜種類': (35, 0, 94, 0, 99),
     'ケーブル｜サイズ': (69, 0, 1, 0, 158),
-    'ケーブル｜芯数': (54, 8, 40, 0, 126),
+    'ケーブル｜芯数': (48, 9, 45, 0, 126),
     '芯線｜線番': (50, 0, 6, 0, 172),
     '芯線｜PIN': (58, 1, 23, 2, 144),
     '芯線｜色': (1, 0, 2, 0, 225),
@@ -194,7 +196,7 @@ def test_check_distribution_per_item(result):
     assert len(rows) == 228 and sum(bool(r['一覧表の図番']) for r in rows) == 134
     counts = {c: tuple(sum(r['cells'][c] == s for r in rows) for s in SYMBOLS) for c in ITEM_COLUMNS}
     assert counts == EXPECTED_DISTRIBUTION
-    assert sum(r['不整合数'] > 0 for r in rows) == 228 and sum(r['要確認数'] > 0 for r in rows) == 29
+    assert sum(r['不整合数'] > 0 for r in rows) == 228 and sum(r['要確認数'] > 0 for r in rows) == 28
     assert len(result['details']) == 4372 and len(result['wires']) == 791
     assert result['unused'] == ['EE5207-405A', 'EE5283-300-30D', 'EE5283-393-01B', 'EE6886-699-01A', 'EE6888-660-01A',
                                 'EE6892-405-17A', 'EE6892-514-01B']
@@ -273,9 +275,10 @@ def test_unit_evidence_kinds_all_occur_in_the_real_data(result):
 
 def test_excel_matches_preview_and_has_all_rows(result):
     sheets = dict(preview_sheets(result))
-    # シートの並びと行数。ケーブル記載図面＝ケーブル 217（両方108・展開接続図だけ2・393 だけ107）、図面一覧＝129図面、ケーブル抽出＝405 の110＋393 の267
+    # シートの並びと行数。ケーブル記載図面＝ケーブル 215（両方107・展開接続図だけ3・393 だけ105）、図面一覧＝129図面、ケーブル抽出＝405 の110＋393 の261
+    # （一覧表・線番設定表は表の W No. 列。2026-12-06）
     assert {k: len(v) for k, v in sheets.items()} == {
-        'Summary': 32, '記号の説明': LEGEND_ROWS, '図面一覧': 129, '図面の関係': 23, 'ケーブル抽出': 377, 'ケーブル記載図面': 217,
+        'Summary': 32, '記号の説明': LEGEND_ROWS, '図面一覧': 129, '図面の関係': 23, 'ケーブル抽出': 371, 'ケーブル記載図面': 215,
         '整合性チェック': 228, '照合明細': 4372, '芯線照合': 791, '展開接続図': 658, 'ケーブル一覧表': 134, '線番設定表': 403,
         '製作図の接続表': 457, '製作図の文字': 4672, '図番パターン照合': 174}
     assert list(sheets) == ['Summary', '記号の説明', '図面一覧', '図面の関係', 'ケーブル抽出', 'ケーブル記載図面', '整合性チェック', '照合明細',
@@ -568,3 +571,52 @@ def test_fab_wire_numbers_on_both_tables_and_connector_boxes_are_green_m06021(re
     assert rects == sorted([('端末1｜機器符号', '○')] * 6 + [('端末2｜機器符号', '○')] * 4 + [('端末2｜機器符号', '×')] * 2)
     assert row_of(result, 'M06006')['cells']['芯線｜PIN'] == '○'
 
+
+
+def test_table_cables_come_from_the_w_no_column_m06004(result):
+    """守るもの（ユーザー報告 2026-12-06。M06004）: 線番設定表 EE3298-637-50C の `W No. M06004` は M06004B の行の接続先欄にある参照で、記載ではない。
+    一覧表・線番設定表のケーブルは表の W No. 列で数えるので、「ケーブル抽出」に 637-50C の M06004 は無く（M06004B はある）、
+    「ケーブル記載図面」の M06004 の線番設定表は EE3805-638-01D だけ。他の欄の参照（M39023A・M39023・M03496）・削除線（C35045・M65C85・M65A64）も数えず、
+    1セルに2行ある M39946（639-43L）は数える。製作図・405 は文字抽出のまま。"""
+    sheets = dict(preview_sheets(result))
+    ext = sheets['ケーブル抽出']
+    in_637 = set(ext[ext['図番'] == 'EE3298-637-50C']['ケーブル番号'])
+    assert 'M06004B' in in_637 and 'M06004' not in in_637
+    assert 'M39946' in set(ext[ext['図番'] == 'EE3298-639-43L']['ケーブル番号'])
+    assert 'M65C85' not in set(ext[ext['図番'] == 'EE3298-651-91B']['ケーブル番号'])
+    rec = sheets['ケーブル記載図面'].set_index('ケーブル番号')
+    assert rec.loc['M06004', '線番設定表'] == 'EE3805-638-01D'
+    assert 'M03496' not in rec.index and 'C35045' not in rec.index and 'M39023A' not in rec.index
+
+
+def test_extract_and_compare_counts_use_the_table_cables(result):
+    """守るもの: 393 の抽出は 267 → 261 件（ケーブルのある図面は29のまま）、比較は 215 行（両方107・展開接続図だけ3〈M65A64 が増える。一覧表では削除線〉・
+    ケーブル図だけ105）。文字抽出そのものの数（267・217）は `test_cable_extraction_real_data_393.py`・`test_cable_compare_real_data.py` が守る。"""
+    from model.cable_compare import count_rows
+    ex = result['extracts']['393']
+    assert sum(len(e['cables']) for e in ex) == 261 and sum(bool(e['cables']) for e in ex) == 29
+    assert {e['drawing_number']: len(e['cables']) for e in ex if e['drawing_number'] in (
+        'EE3298-637-50C', 'EE3298-639-02G', 'EE3298-639-43L', 'EE3298-651-91B', 'EE3805-638-01D', 'EE6888-306-51D', 'EE6892-339-51C', 'EE6892-365-62G')} == {
+        'EE3298-637-50C': 4, 'EE3298-639-02G': 4, 'EE3298-639-43L': 8, 'EE3298-651-91B': 1, 'EE3805-638-01D': 82, 'EE6888-306-51D': 13,
+        'EE6892-339-51C': 19, 'EE6892-365-62G': 12}
+    rows = result['compare']['rows']
+    assert len(rows) == 215 and count_rows(rows) == {'405only': 3, '393only': 105, 'both': 107}
+    only_405 = {r['cable'] for r in rows if not r['drawings_393']}
+    assert 'M65A64' in only_405
+
+
+def test_wire_table_is_found_by_the_w_no_column_when_the_fab_note_has_none_m06004(result):
+    """守るもの（ユーザー報告 2026-12-06。EE6888-650-01C で M06004 を選ぶと EE3805-638-01D が表示されない）: 製作図 EE3298-594-68C の注記に線番設定表が無いので、
+    W No. 列に M06004 がある EE3805-638-01D を線番設定表として特定し、照合にも使う（△。端末・芯数は一覧表と合わず × が出る。ユーザー決定）。
+    viewer の「線番設定表」の枠に出る。同じ状態の7行（M06004・M06006・M39012・M39047・M39048・M39056・M39059）は同様。注記が図番を指すのに表が無い M39038 は × のまま。"""
+    from model import cable_focus
+    row = row_of(result, 'M06004')
+    assert row['cells']['図面の対応｜線番設定表'] == '△' and '線番設定表 △ W No. 列で特定（EE3805-638-01D）' in basis(result, row, '図面の対応｜線番設定表')
+    assert row['focus']['wires'] == ['EE3805-638-01D'] and row['focus']['sel'] == []
+    secs = {s['drawing']: s for s in cable_focus.focus(result, 'M06004', 'EE6888-650-01C')}
+    assert secs['EE3805-638-01D']['counts'].get('△') == 1 and secs['EE3805-638-01D']['counts'].get('×') == 2
+    by_wno = {r['ケーブル番号'] for r in result['rows'] if r['focus'] and r['cells']['図面の対応｜線番設定表'] == '△'}
+    assert by_wno == {'M06004', 'M06006', 'M39012', 'M39047', 'M39048', 'M39056', 'M39059'}
+    assert row_of(result, 'M39038')['cells']['図面の対応｜線番設定表'] == '×'
+    rel = {r[0]: r for r in consistency.drawing_relations(result['drawings'])}
+    assert 'EE3805-638-01D' in rel['EE6888-650-01C'][2]

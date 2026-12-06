@@ -34,7 +34,7 @@ import ezdxf
 
 from . import cable_list_table, fab_drawing, wire_number_table
 from .cable_compare import compare_extracts
-from .cable_extractor import extract_cables
+from .cable_extractor import CABLE_BODY, extract_cables
 from .cell_values import SEP, awg_sizes, code_matches_name, codes as _codes, is_color as _is_color, item_column, nfkc_squash as _nfkc_squash  # noqa: F401
 from .cell_values import side as _side, size_key, squash as _squash, values as _values
 from . import highlights
@@ -90,6 +90,7 @@ B_UNREAD = '読めない'
 B_MISSING = '図面に無い'
 B_NO_ROW = '対応する行が無い'
 B_EMPTY = '値が空'
+B_BY_WNO = 'W No. 列で特定'
 
 # SG・SH（シールド・ドレイン線）の線番
 _DRAIN = {'SG', 'SH'}
@@ -162,6 +163,21 @@ def analyze_drawing(path, name, doc=None):
     }
 
 
+def table_cables(extract, drawing):
+    """ケーブル一覧表・線番設定表の図面の抽出結果を、表の W No. 列（読み取り結果）のケーブル番号に置き換える。
+
+    図面の全文字から拾う `extract_cables()` は、他の欄の参照（接続先の `W No. M06004`）や削除線で消された番号も拾うため。
+    番号は `CABLE_BODY` に完全一致するものだけ（線番設定表の W No. 列には `X03110` のような M・C 以外もある）。備考は文字抽出の結果を引き継ぐ。
+    対象の種類（一覧表・線番設定表）が無い図面は、extract をそのまま返す。"""
+    rows = (drawing['list_rows'] if KIND_LIST in drawing['kinds'] else []) + (drawing['wire_rows'] if KIND_WIRE in drawing['kinds'] else [])
+    if KIND_LIST not in drawing['kinds'] and KIND_WIRE not in drawing['kinds']:
+        return extract
+    body = re.compile(CABLE_BODY)
+    cables = sorted({c for r in rows for c in _values(r.get('ケーブル番号')) if body.fullmatch(c)})
+    remarks = {c['cable']: c['remark'] for c in extract['cables']}
+    return dict(extract, cables=[{'cable': c, 'remark': remarks.get(c, '')} for c in cables])
+
+
 def analyze_uploads(items_405, items_393, progress=None):
     """アップロードされた2つのセットを解析する。393 は抽出と 393 の読み取り、405 は抽出だけを行い、そのあと一覧表の「接続図パターン」が指す
     405 の図面だけを展開接続図として読む。
@@ -172,6 +188,7 @@ def analyze_uploads(items_405, items_393, progress=None):
 
     Returns:
         (図面の dict のリスト, 抽出結果, エラーのリスト)。抽出結果は {'405': [extract_cables の結果], '393': [...]}（図番順）。
+        393 の一覧表・線番設定表は、ケーブル番号を表の W No. 列から取る（`table_cables`）。
         エラーは [(ファイル名, メッセージ), ...]。1つのファイルが壊れていても残りは処理を続ける（壊れたファイルは図面にも抽出結果にも入らない）。
     """
     drawings, errors = [], []
@@ -183,7 +200,9 @@ def analyze_uploads(items_405, items_393, progress=None):
         try:
             def read_393(path, name=name, stem=stem):
                 doc = _read_doc(path)       # 1つのファイルの抽出と読み取りで、DXF の解析は1回
-                return extract_cables(path, name, doc=doc), analyze_drawing(path, stem, doc=doc)
+                extract = extract_cables(path, name, doc=doc)      # 読めないときのエラーは抽出の文言（先に呼ぶ）
+                drawing = analyze_drawing(path, stem, doc=doc)
+                return table_cables(extract, drawing), drawing
             extract, drawing = _with_temp_file(data, read_393)
         except Exception as e:  # noqa: BLE001 - 壊れた DXF 1件で全体を止めない
             errors.append((name, f'{type(e).__name__}: {e}'))
@@ -412,10 +431,10 @@ class _Cell:
 # ---------------------------------------------------------------- 一覧表の行 → 図面のチェーン
 
 def _chain(row, by_name):
-    """一覧表の行 → 製作図 → 線番設定表 の解決。"""
+    """一覧表の行 → 製作図 → 線番設定表 の解決。製作図の注記に線番設定表が無いときは、W No. 列で線番設定表を特定する（`wire_by_wno`）。"""
     cable = row['ケーブル番号']
     fab_patterns = _values(row.get('製作図パターン'))
-    ch = {'fab_patterns': fab_patterns, 'fabs': [], 'fab_problem': None, 'notes': [], 'wires': [], 'wire_problem': None}
+    ch = {'fab_patterns': fab_patterns, 'fabs': [], 'fab_problem': None, 'notes': [], 'wires': [], 'wire_problem': None, 'wire_by_wno': False}
     if fab_patterns:
         ch['fabs'], ch['fab_problem'] = _resolve_all(fab_patterns, fab_pattern_regex, by_name)
     ch['fab_ok'] = bool(fab_patterns) and ch['fab_problem'] is None
@@ -425,6 +444,12 @@ def _chain(row, by_name):
         ch['wires'], ch['wire_problem'] = _resolve_all(ch['notes'], wire_pattern_regex, by_name)
     ch['wire_ok'] = bool(ch['notes']) and ch['wire_problem'] is None
     ch['mine'] = _cable_wire_rows(cable, ch['wires']) if ch['wire_ok'] else []
+    if ch['fab_ok'] and not ch['notes']:
+        # 製作図の注記に線番設定表が無いときは、W No. 列にこのケーブルの行がある線番設定表（393 のセット。図番順）を使う
+        cands = [d for _name, d in sorted(by_name.items())
+                 if KIND_WIRE in d['kinds'] and not d['no_text'] and _cable_wire_rows(cable, [d])]
+        if cands:
+            ch.update(wires=cands, wire_ok=True, wire_by_wno=True, mine=_cable_wire_rows(cable, cands))
     return ch
 
 
@@ -1122,6 +1147,12 @@ def _correspondence_cells(ctx, row, ch, list_name, pick):
     if not ch['fab_ok']:
         for c in (w_fig, w_row, w_note):
             c.note = '製作図の図面が特定できない'
+    elif ch['wire_by_wno']:
+        w_fig.add('線番設定表', WEAK, f'{B_BY_WNO}（{wire_names}）').value('線番設定表', wire_names).source(*(d['drawing_number'] for d in ch['wires']))
+        w_row.source(*(d['drawing_number'] for d in ch['wires']))
+        w_row.add('線番設定表', OK, f'{len(ch["mine"])}行').value('線番設定表', f'{len(ch["mine"])}行')
+        w_note.source(*(d['drawing_number'] for d in ch['wires']))
+        w_note.note = '製作図の注記に線番設定表が無い（W No. 列で特定した表の注記の製作図は比べない）'
     elif not ch['notes']:
         for c in (w_fig, w_row, w_note):
             c.note = '製作図の注記に線番設定表が無い'

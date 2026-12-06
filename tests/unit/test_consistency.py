@@ -754,6 +754,10 @@ def other_unit_result(list_unit, region):
     e['_refs'] = {'name': (7.0, 8.0), 'regions': {region: (7.0, 9.0)}}
     e['_shape'] = {'rect': (0.0, 0.0, 9.0, 11.0)}
     ds = with_schematic(build(), wires=[wire(e, end('box', 'CN1', 'A'))], row={'端末1_ユニット': list_unit, '端末1_モジュール': 'R1', '端末1_機器符号': 'OUTPUT'})
+    occ = by_name(ds, SCH_NAME)['schematic']['occurrences'][0]
+    occ['_leader'] = [[(20.0, 20.0), (30.0, 20.0)]]                                  # このケーブルのラベルからの引出線
+    occ['_symbols'] = [{'shape': 'ellipse', 'box': (1.0, 1.0, 2.0, 2.0)}]            # 矢印が指した記号
+    occ['wires'][0]['_path'] = [[(0.0, 5.0), (9.0, 5.0)]]
     return run(ds)
 
 
@@ -768,10 +772,12 @@ def test_units_with_different_parenthesized_words_are_different_units_and_their_
     assert '別のユニットの端子' in res['details'][row['links'][COL['c1']]]['判断根拠'] and '一致' not in res['details'][row['links'][COL['c1']]]['判断根拠'].split('展開接続図')[-1]
     assert not any(m['drawing'] == SCH_NAME and m['item'] in ('端末1｜機器符号', '端末1｜ユニット') for m in row['marks'])
     assert not any(sh['item'] == '端末1｜機器符号' for sh in row['shapes'])
+    assert [(sh['kind'], sh['item']) for sh in row['shapes']] == [('lines', '図面の対応｜展開接続図')]      # 引出線だけ。別のケーブルの記号・芯線・端末は描かない（ユーザー決定 2026-12-06）
     res, row = other_unit_result('DC PS1 (MASTER)', region)                       # 語が共通（MASTER）→ 従来どおり
     assert row['cells'][COL['u1']] == OK and row['cells'][COL['c1']] == OK
     assert any(m['drawing'] == SCH_NAME and m['item'] == '端末1｜機器符号' and m['symbol'] == OK for m in row['marks'])
     assert any(sh['item'] == '端末1｜機器符号' and sh['kind'] == 'rect' for sh in row['shapes'])
+    assert {sh['kind'] for sh in row['shapes']} >= {'lines', 'ellipse', 'rect'}               # 語が共通なら、記号・芯線・端末も描く
     res, row = other_unit_result('DC PS1', region)                                # 一覧表に括弧の語が無い → 従来どおり
     assert row['cells'][COL['u1']] == OK and row['cells'][COL['c1']] == OK
 

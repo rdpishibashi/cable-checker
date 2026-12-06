@@ -743,3 +743,4 @@ def test_terminal_circle_stops_the_trace_and_other_unit_terminal_is_not_taken_m6
     sec = {s['drawing']: s for s in cable_focus.focus(result, 'M65214', 'EE6892-610-01B')}['EE6892-610-01B']
     assert not any(m['text'] == 'OUTPUT' and m['symbol'] != '関連' for m in sec['marks'])            # 展開接続図の OUTPUT は強調しない（「関連」は viewer に出さない区分）
     assert not any(s['item'] == '端末1｜機器符号' for s in row['shapes'])
+    assert [(s['kind'], s['item']) for s in row['shapes']] == [('lines', '図面の対応｜展開接続図')]   # 引出線だけ（MASTER 側の M65219 の記号・芯線・端末の図形は描かない）

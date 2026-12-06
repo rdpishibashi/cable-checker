@@ -152,7 +152,7 @@ def row_marks(list_name, row, cells, ch, sel, pick, mat, fab_conns):
                     if ref is not None:
                         out += _marks_of(dn, [(text, ref)], sym, f'端末{i}｜ユニット')
                         break
-        for r in mat['rows']:
+        for r in ([] if any(_other_unit(cells, i) for i in (1, 2)) else mat['rows']):      # ユニットが別の出現の芯線は別のケーブルのもの（M65214）
             w = (r.get('wire') or {}).get('src')
             if not w:
                 continue
@@ -194,6 +194,8 @@ def row_shapes(cells, pick, mat, fab_conns, row=None):
     sym = _combine(_cmp(cells, item_column('図面の対応', '展開接続図'), '展開接続図'))
     if occ.get('_leader'):
         out.append(_shape(dn, 'lines', occ['_leader'], sym, '図面の対応｜展開接続図'))
+    if any(_other_unit(cells, i) for i in (1, 2)):
+        return out                                         # ユニットが別（M65214）: 矢印が指した記号・芯線・端末は別のケーブルのものなので、引出線だけ描く
     for s in occ.get('_symbols', []):
         out.append(_shape(dn, s['shape'], s['box'], sym, '図面の対応｜展開接続図'))
     shield = occ.get('_shield')

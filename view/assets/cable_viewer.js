@@ -156,11 +156,12 @@ export default function(component) {
     S.ov.style.display = S.ovOn ? '' : 'none';
     S.apply();
 
+    // 凡例は1記号1行: 文字があれば色の四角、図形があれば色の線を出し（両方なら 四角・線）、ラベルが続く（記号の文字は付けない）
     S.legendHtml = '<h4>' + esc(d.title || d.fname || '図面') + '</h4>' + (d.legend || []).map((l) =>
-      '<div class="lv-row"><span class="lv-sw" style="background:' + l[1] + '"></span><span>' + esc(l[0]) +
-      '</span></div>').join('') +
-      (d.shapeLegend || []).map((s) => '<div class="lv-row"><span class="lv-line" style="border-top-color:' + s[1] + '"></span><span>図形 ' + esc(s[0]) +
-        '</span></div>').join('') +
+      '<div class="lv-row"><span class="lv-marks">' +
+      (l[2] ? '<span class="lv-sw" style="background:' + l[1] + '"></span>' : '') +
+      (l[3] ? '<span class="lv-line" style="border-top-color:' + l[1] + '"></span>' : '') +
+      '</span><span>' + esc(l[0]) + '</span></div>').join('') +
       (d.missing ? '<div class="lv-warn">図面上で見つからない文字 ' + d.missing + ' 件</div>' : '');
     let h = S.legendHtml +
       '<h4>操作</h4><button data-act="fit">全体表示</button>' +

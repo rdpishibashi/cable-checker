@@ -1219,13 +1219,13 @@ def _correspondence_cells(ctx, row, ch, list_name, pick):
     sch_cell = _Cell('展開接続図').value('一覧表', SEP.join(_values(row.get('接続図パターン'))))
     patterns = _values(row.get('接続図パターン'))
     if not ctx.schematics_read:
-        sch_cell.note = '展開接続図の図面が読み取られていない（アップロードに無い）'
+        sch_cell.note = '展開接続図の図面が読み取られていない（入力ファイルに含まれていない）'
     elif not patterns:
         sch_cell.note = '接続図パターンが空'
     else:
         names = _schematic_names(ctx, patterns)
         if not names:
-            sch_cell.add('展開接続図', NG, f'アップロードに無い（パターン {"、".join(patterns)}: 0件）')
+            sch_cell.add('展開接続図', NG, f'入力ファイルに含まれていない（パターン {"、".join(patterns)}: 0件）')
         else:
             read = [n for n in names if ctx.by_name_405[n].get('schematic') is not None]
             unreadable = [n for n in read if ctx.by_name_405[n]['schematic']['error'] or ctx.by_name_405[n]['schematic']['no_text']]

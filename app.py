@@ -22,7 +22,7 @@ from view.preview_layout import column_widths, sheet_select_width, style_frame
 st.set_page_config(page_title="Cable-checker", page_icon="🔌", layout="wide")
 
 CHECK_RESULT_KEY = 'check_result'  # {'sig': 入力の署名（405 の署名, 393 の署名）, 'result': run_check() の結果, 'errors': [...], 'xlsx': {照合詳細を含む: bytes}}
-INCLUDE_DETAILS_KEY = 'include_details_check'  # チェックボックス「照合詳細を含む」（オフは基本の3シートだけ）
+INCLUDE_DETAILS_KEY = 'include_details_check'  # チェックボックス「照合詳細を含む」（既定はオフ＝基本の3シートだけ。オンで全11シート）
 SET_LABELS = {SET_405: '展開接続図（405）', SET_393: 'ケーブル図（393）'}
 SPINNER_TEXT = "図面を読み取っています…（図面の数によっては数十秒かかります）"
 SECTION_STATUS_TEXT = "結果をまとめています…"
@@ -114,8 +114,8 @@ def _render_header():
             "",
             "**Excelファイルの内容：** 図面一覧／図面の関係／ケーブル記載図面／照合明細／図番パターン照合／展開接続図／ケーブル一覧表／"
             "線番設定表／製作図の接続表／Summary／記号の説明。「ケーブル記載図面」には、ケーブルごとの備考と、展開接続図・ケーブル一覧表・"
-            "線番設定表・ケーブル製作図の不備（×・？・△ の照合の根拠）も出ます。「チェック結果」の「照合詳細を含む」をオフにすると、"
-            "図面一覧・図面の関係・ケーブル記載図面の3つだけを出します。",
+            "線番設定表・ケーブル製作図の不備（×・？・△ の照合の根拠）も出ます。既定では図面一覧・図面の関係・ケーブル記載図面の3つだけを出し、"
+            "「チェック結果」の「照合詳細を含む」をオンにすると、照合明細以降のシートも出します。",
         ]))
 
 
@@ -178,10 +178,9 @@ def _render_check_preview(result, include_details):
                      column_config=column_config, key='preview_table_check')
 
 
-def _section_title(role, drawing, counts=None):
-    """図面の開閉枠の見出し。ケーブルを選んだときは、強調した文字の件数（×・？・△・○）を添える。"""
-    title = f"{role} {drawing}"
-    return f"{title}　{cable_focus.counts_label(counts)}" if counts is not None else title
+def _section_title(role, drawing):
+    """図面の開閉枠の見出し（`種別 図番`）。viewer の左ウィンドウのタイトルにも同じものを使う。強調した文字の件数（×・？・△・○）は付けない。"""
+    return f"{role} {drawing}"
 
 
 def _viewer_section(title, role, drawing, uploaded, cable, marks=None, default_open=False, shapes=None):
@@ -202,7 +201,7 @@ def _related_drawings(texts, uploaded_by_stem):
         return []
     lines = ["**関連図面**（図中の参照 `(-xxx-xx)`。入力ファイルに一致する図面があれば、下の開閉枠で表示できます）"]
     for r in refs:
-        found = '、'.join(r['matches']) if r['matches'] else '入力ファイルに無い'
+        found = '、'.join(r['matches']) if r['matches'] else '入力ファイルに含まれていない'
         lines.append(f"- `{r['pattern']}`（図中の文字: {' ／ '.join(r['texts'][:3])}）→ {found}")
     st.markdown('\n'.join(lines))
     return refs
@@ -242,7 +241,7 @@ def _render_drawing_section(result, files_405, files_393):
                 target = uploaded if sec['drawing'] == stem else uploaded_by_stem.get(sec['drawing'])
                 if target is None:
                     continue
-                _viewer_section(_section_title(sec['role'], sec['drawing'], sec['counts']), sec['role'], sec['drawing'], target, cable,
+                _viewer_section(_section_title(sec['role'], sec['drawing']), sec['role'], sec['drawing'], target, cable,
                                 marks=sec['marks'], shapes=sec['shapes'], default_open=sec['drawing'] == stem and sec['role'] == cable_focus.ROLE_SCHEMATIC)
         for r in refs:
             for name in r['matches']:
@@ -264,12 +263,12 @@ def _render_check_result(state, files_405, files_393):
             st.warning(f"{d['drawing_number']} は領域を検出できませんでした。ユニットは機器・近傍のラベルだけで判定しています"
                        f"（{sch['region_error']}）。")
     if result['unused']:
-        st.info(f"照合に使っていない図面 {len(result['unused'])} 件: {'、'.join(result['unused'])}"
-                "（ケーブル一覧表・線番設定表・ケーブル製作図のどれにも当たらず、一覧表の図面パターン〈製作図・接続図〉も指していません）")
+        st.info(f"ケーブル一覧表・線番設定表・ケーブル製作図ではない図面 {len(result['unused'])} 件：{'、'.join(result['unused'])}")
     st.subheader("チェック結果")
     st.caption(_summary_caption(result))
-    include_details = st.checkbox("照合詳細を含む", value=True, key=INCLUDE_DETAILS_KEY,
-                                  help="オフにすると、図面一覧・図面の関係・ケーブル記載図面の3つだけを出します（プレビューも Excel も）。")
+    include_details = st.checkbox("照合詳細を含む", value=False, key=INCLUDE_DETAILS_KEY,
+                                  help="オンにすると、照合明細・図番パターン照合・展開接続図・ケーブル一覧表・線番設定表・製作図の接続表・Summary・記号の説明のシートも出します"
+                                       "（オフは、図面一覧・図面の関係・ケーブル記載図面の3つだけ。プレビューにも Excel にも効きます）。")
     _render_check_preview(result, include_details)
     _render_drawing_section(result, files_405, files_393)
     st.download_button(

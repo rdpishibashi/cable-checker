@@ -57,12 +57,13 @@ def test_focus_orders_sections_and_marks_related_texts_purple():
     assert any(m['text'] == 'M1' and m['anchor'] == (1.0, 50.0) and m['symbol'] == '○' for m in by['S1']['marks'])   # 照合に使わない出現2 のラベルも ○（ユーザー決定 2026-12-06。`]` 形の記号の `#1780`）
 
 
-def test_counts_take_the_heaviest_symbol_per_text_and_label_has_all_four_symbols():
-    """守るもの: 同じ文字に複数の記号が付いたら重いほう（× ＞ ？ ＞ △ ＞ ○ ＞ － ＞ 関連）。見出しの件数は ×？△○（0 も出す。関連は出さない）。"""
+def test_counts_take_the_heaviest_symbol_per_text():
+    """守るもの: 同じ文字に複数の記号が付いたら重いほう（× ＞ ？ ＞ △ ＞ ○ ＞ － ＞ 関連）。件数は `focus` のデータ（`counts`）に残る
+    （開閉枠の見出し・viewer の左タイトルには付けない。ユーザー決定 2026-12-06）。"""
     marks = [mk('a', 1, 'x', '○'), mk('a', 1, 'x', '×'), mk('a', 2, 'y', '関連'), mk('a', 3, 'z', '△'), mk('a', 3, 'z', '関連')]
     counts = cable_focus.symbol_counts(marks)
     assert counts == {'×': 1, '関連': 1, '△': 1}
-    assert cable_focus.counts_label(counts) == '×1 ？0 △1 ○0'
+    assert not hasattr(cable_focus, 'counts_label')
 
 
 def test_cable_missing_from_the_list_is_marked_cross_on_its_cable_number():
@@ -105,10 +106,10 @@ def test_viewer_data_colors_marked_texts_by_symbol_and_leaves_others_white():
     data = cable_preview.build_viewer_data(base, 'f.dxf', marks)
     assert {c[2] for c in data['items']} == {'#ffd400', '#ff3030'}          # AAA は同じ文字の ○ と △ のうち重い △（黄）
     assert data['counts'] == {'△': 1, '×': 1} and data['missing'] == 1 and data['marked'] is True     # 「関連」のマークは表示しない
-    assert [(l[0], l[2]) for l in data['legend']] == [('△ 一致（根拠が弱い）', 1), ('× 不整合', 1)]   # M39001・M39002 は白のまま。凡例の順は ○ △ × ？
+    assert [(l[0], l[2], l[3]) for l in data['legend']] == [('一致（根拠が弱い）', True, False), ('不整合', True, False)]   # M39001・M39002 は白のまま。凡例の順は ○ △ × ？（記号の文字は付けず、文字だけなら四角）
     plain = cable_preview.build_viewer_data(base, 'f.dxf')
     assert plain['marked'] is False and plain['count'] == 2 and {c[2] for c in plain['items']} == {cable_preview.CABLE_COLOR}
-    assert plain['legend'] == [['ケーブル番号', cable_preview.CABLE_COLOR, 2]]
+    assert plain['legend'] == [['ケーブル番号', cable_preview.CABLE_COLOR, True, False]]
 
 
 def test_focus_sections_carry_the_shapes_and_keep_a_drawing_that_has_only_shapes():
@@ -122,19 +123,25 @@ def test_focus_sections_carry_the_shapes_and_keep_a_drawing_that_has_only_shapes
     assert by['L1']['shapes'] == []
 
 
-def test_viewer_left_panel_legend_is_ordered_ok_weak_ng_unread_and_shapes_follow_in_the_same_order():
-    """守るもの（ユーザー指定）: viewer の左枠は、記号の行を ○ 一致 → △ 一致（根拠が弱い）→ × 不整合 → ？ 読めない の順に、続けて図形の行を ○ → △ → × → ？ の順に出す。
-    重さの順（× ？ △ ○）でも、図形を描く順（軽いほうから）でもない。件数は左枠に出さない（部品は `lv-cnt` を持たない）。"""
+def test_viewer_left_panel_legend_is_one_row_per_symbol_with_a_square_for_text_and_a_line_for_shapes():
+    """守るもの（ユーザー指定 2026-12-06）: viewer の左枠の凡例は1記号1行（`■ー 一致`・`■ー 不整合`）。ラベルに記号の文字（○△×？）は付けず、文字があれば色の四角、
+    図形があれば色の線を同じ行に出す（文字だけなら `■`、図形だけなら `ー`。どちらも無い記号は行を出さない）。順は ○ → △ → × → ？ → －（重さの順 × ？ △ ○ でも、図形を描く順でもない）。
+    件数は左枠に出さない（部品は `lv-cnt` を持たない）。`shapeLegend` は無い。"""
     base = _base(['AAA', 'BBB', 'CCC', 'DDD'])
     marks = [{'anchor': (10, 10), 'text': 'AAA', 'symbol': '？'}, {'anchor': (10, 20), 'text': 'BBB', 'symbol': '×'},
              {'anchor': (10, 30), 'text': 'CCC', 'symbol': '○'}, {'anchor': (10, 40), 'text': 'DDD', 'symbol': '△'}]
     shapes = [{'kind': 'rect', 'geom': (0.0, 0.0, 5.0, 5.0), 'symbol': s} for s in ('×', '？', '○', '△')]
     data = cable_preview.build_viewer_data(base, 'f.dxf', marks, shapes=shapes)
-    assert [l[0] for l in data['legend']] == ['○ 一致', '△ 一致（根拠が弱い）', '× 不整合', '？ 読めない']
-    assert [s[0] for s in data['shapeLegend']] == ['○', '△', '×', '？']
+    assert [(l[0], l[2], l[3]) for l in data['legend']] == [('一致', True, True), ('一致（根拠が弱い）', True, True), ('不整合', True, True), ('読めない', True, True)]
+    assert 'shapeLegend' not in data
     assert [s['symbol'] for s in data['shapes']] != ['○', '△', '×', '？']           # 描画の順（軽いほうから）は別
+    # 文字だけ・図形だけ・どちらも無い（○ は文字だけ、× は図形だけ、△ は無し）
+    data = cable_preview.build_viewer_data(base, 'f.dxf', [marks[2]], shapes=[shapes[0]])
+    assert [(l[0], l[2], l[3]) for l in data['legend']] == [('一致', True, False), ('不整合', False, True)]
     js = (Path(__file__).resolve().parents[2] / 'view' / 'assets' / 'cable_viewer.js').read_text(encoding='utf-8')
-    assert 'lv-cnt' not in js
+    assert 'lv-cnt' not in js and 'shapeLegend' not in js and 'lv-marks' in js
+    css = (Path(__file__).resolve().parents[2] / 'view' / 'assets' / 'cable_viewer.css').read_text(encoding='utf-8')
+    assert '.lv-marks' in css                                                  # 片方だけの行も、ラベルの位置がそろうように幅を固定
 
 
 def test_viewer_data_turns_shapes_into_svg_paths_in_viewbox_coordinates_ordered_by_severity():

@@ -29,7 +29,7 @@ VIEWER_COLOR_NAMES = {OK: '緑', WEAK: '黄', NG: '赤', UNREAD: '青', NA: '紫
 LEGEND_ORDER = [OK, WEAK, NG, UNREAD, NA, RELATED]
 
 # viewer の凡例の文言
-LABELS = {OK: '○ 一致', WEAK: '△ 一致（根拠が弱い）', NG: '× 不整合', UNREAD: '？ 読めない', NA: '－ 対象外', RELATED: '関連（照合に使っていない）'}
+LABELS = {OK: '一致', WEAK: '一致（根拠が弱い）', NG: '不整合', UNREAD: '読めない', NA: '対象外', RELATED: '関連（照合に使っていない）'}   # viewer の凡例（記号の文字は付けない。色の四角・線が記号を示す）
 
 
 def worst(symbols, default=NA):

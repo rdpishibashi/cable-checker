@@ -48,18 +48,20 @@ DATA_405_DIR = os.path.join(PROJECT, 'sample-dxf', 'dataset', 'ME25-7103-0_Cu_R1
 # W No. 列で特定した線番設定表を使うようになり、線番設定表の △ が 7 件、端末の機器符号・ユニット・芯数が変わった（ユーザー決定。× が増えてよい）。
 # 同日、細長いコネクタ枠の上限を 350 → 400 にして（EE6889-635-01A の CND1・CNSEN4 は長さ 386）、4図面6つの枠が端末として読めるようになり、
 # M39021・M39022・M39052・M65250 の端末・PIN が ？ から ○ または × に変わった（ユーザー決定。新たな × も承知）。
+# さらに同日、目視確認の指摘で ①端子の円の縁で芯線のたどりを止める（M65217〜M65219 の OUTPUT が読めて ○）②近傍に自分のユニット名があれば △（M39011 の BH34 ほか）
+# ③ユニット名の括弧の語が食い違えば ×（M65214）④近くに同じ文字は △（15 → 11 セル）。変わる15行はコメントではなくテストの docstring に書いた。
 EXPECTED_DISTRIBUTION = {
     '図面の対応｜一覧表': (134, 0, 94, 0, 0),
     '図面の対応｜製作図': (133, 0, 1, 0, 94),
     '図面の対応｜線番設定表': (38, 7, 2, 0, 181),
     '図面の対応｜展開接続図': (119, 0, 15, 0, 94),
-    '端末1｜ユニット': (46, 37, 18, 16, 111),
-    '端末1｜モジュール': (6, 0, 0, 10, 212),
-    '端末1｜機器符号': (103, 0, 13, 13, 99),
+    '端末1｜ユニット': (49, 40, 17, 11, 111),
+    '端末1｜モジュール': (9, 0, 0, 6, 213),
+    '端末1｜機器符号': (106, 3, 14, 6, 99),
     '端末1｜部品種別': (33, 0, 100, 0, 95),
-    '端末2｜ユニット': (52, 23, 12, 17, 124),
-    '端末2｜モジュール': (7, 0, 0, 10, 211),
-    '端末2｜機器符号': (85, 0, 12, 16, 115),
+    '端末2｜ユニット': (52, 26, 15, 11, 124),
+    '端末2｜モジュール': (7, 0, 0, 6, 215),
+    '端末2｜機器符号': (85, 5, 12, 11, 115),
     '端末2｜部品種別': (36, 0, 85, 0, 107),
     'ケーブル｜種類': (35, 0, 94, 0, 99),
     'ケーブル｜サイズ': (69, 0, 1, 0, 158),
@@ -198,7 +200,7 @@ def test_check_distribution_per_item(result):
     assert len(rows) == 228 and sum(bool(r['一覧表の図番']) for r in rows) == 134
     counts = {c: tuple(sum(r['cells'][c] == s for r in rows) for s in SYMBOLS) for c in ITEM_COLUMNS}
     assert counts == EXPECTED_DISTRIBUTION
-    assert sum(r['不整合数'] > 0 for r in rows) == 228 and sum(r['要確認数'] > 0 for r in rows) == 24
+    assert sum(r['不整合数'] > 0 for r in rows) == 228 and sum(r['要確認数'] > 0 for r in rows) == 23
     assert len(result['details']) == 4372 and len(result['wires']) == 743
     assert result['unused'] == ['EE5207-405A', 'EE5283-300-30D', 'EE5283-393-01B', 'EE6886-699-01A', 'EE6888-660-01A',
                                 'EE6892-405-17A', 'EE6892-514-01B']
@@ -697,18 +699,47 @@ def test_tall_connector_frames_of_386_are_terminals_m39022(result):
         assert row_of(result, cable, lst, line)['cells']['芯線｜PIN'] in ('○', '×'), cable            # ？ ではなくなった
 
 
-def test_unreadable_terminal_shows_the_same_text_near_the_cable_symbol_in_blue(result):
-    """守るもの（ユーザー決定 2026-12-06）: 一覧表の接続先（ユニット）・Module No.・コネクタ名称が「？ 読めない」のとき、展開接続図のケーブル記号の中心から半径 100 以内に
-    同じ文字（完全一致・GND を含む値は除く）があれば、照合明細の判断根拠に `近くに同じ文字（…、距離 n）` を足し、viewer はその文字を ？（青）にする。
-    判定は ？ のまま（不整合数・要確認数は変わらない）。実データで 15 セル（M39012 の `CNTHG`、M39007 の `CATHODE COVER`・`MAGNET ROTOR`、M65214 ほかの `OUTPUT`、M65239 の `RF IN`）。"""
+def test_unreadable_terminal_shows_the_same_text_near_the_cable_symbol_as_a_weak_match(result):
+    """守るもの（ユーザー決定 2026-12-06）: 一覧表の接続先（ユニット）・Module No.・コネクタ名称が「？ 読めない」のとき、展開接続図のそのケーブルの**すべての出現**のケーブル記号の中心から
+    半径 100 以内に同じ文字（完全一致・GND を含む値は除く）があれば、そのセルを △（一致だが根拠が弱い）にして根拠に `近くに同じ文字（…、距離 n）` を書き、viewer はその文字を黄にする。
+    実データで 11 セル（M39012 の `CNTHG`〈`#1780` の横〉、M39007 の `CATHODE COVER`・`MAGNET ROTOR`、M65239 の `OUTPUT`・`RF IN`、M65254 の `OUTPUT`、M65215 の `CN7`、M65212 の `CN15`、M06019 の `CN1`、
+    M06006B の `W No.M06006`）。M65214・M65217・M65218・M65219 の OUTPUT は端子として読めるので出ない（以前は ？ で15セルに含まれていた）。"""
     hits = [d for d in result['details'] if any(c[2].startswith('近くに同じ文字') for c in d['comparisons'])]
-    assert len(hits) == 15 and {d['判定'] for d in hits} == {'？'}
+    assert len(hits) == 11 and {d['判定'] for d in hits} == {'△'}
+    assert not any(d['ケーブル番号'] in ('M65214', 'M65217', 'M65218', 'M65219') for d in hits)
     row = row_of(result, 'M39012', 'EE6892-339-51C', 24)
-    assert row['cells']['端末1｜機器符号'] == '？' and '近くに同じ文字（CNTHG、距離' in basis(result, row, '端末1｜機器符号')
+    assert row['cells']['端末1｜機器符号'] == '△' and '近くに同じ文字（CNTHG、距離 26）' in basis(result, row, '端末1｜機器符号')
     marks = [(m['text'], m['symbol']) for m in row['marks'] if m['item'] == '端末1｜機器符号' and m['drawing'] == 'EE6892-602-01E']
-    assert ('CNTHG', '？') in marks
+    assert ('CNTHG', '△') in marks
     from model import cable_focus
     sec = {s['drawing']: s for s in cable_focus.focus(result, 'M39012', 'EE6892-602-01E')}['EE6892-602-01E']
-    assert any(m['text'] == 'CNTHG' and m['symbol'] == '？' for m in sec['marks'])
+    assert any(m['text'] == 'CNTHG' and m['symbol'] == '△' for m in sec['marks'])
+    assert any(m['anchor'] == (719.173, 183.5) and m['symbol'] == '○' for m in sec['marks'])           # `#1780` のラベル（照合に使わない出現）も ○
     assert not any(s['item'].endswith('近くの同じ文字') for s in row['shapes'])                      # 図形の枠は足さない（文字の色だけ）
 
+
+def test_oneself_unit_name_near_the_terminal_counts_m39011(result):
+    """守るもの（ユーザー報告 2026-12-06。M39011 の BH34）: 端末の近傍（50 以内）に、その端末自身のユニット名があれば、別のケーブルのユニット名（TH01）のほうが近くても △。
+    BH13・BH23 と同じ黄色になる。M39010 行13（BH11）・M06004B 行13（`W No.M06004`）も × → △。"""
+    for cable, lst, line in (('M39011', 'EE6892-339-51C', 20), ('M39011', 'EE6892-339-51C', 21), ('M39011', 'EE6892-339-51C', 22), ('M39010', 'EE6892-339-51C', 13)):
+        assert row_of(result, cable, lst, line)['cells']['端末1｜ユニット'] == '△', (cable, line)
+    assert '近傍（BH34' in basis(result, row_of(result, 'M39011', 'EE6892-339-51C', 22), '端末1｜ユニット')
+    assert row_of(result, 'M06004B', 'EE6888-306-51D', 13)['cells']['端末2｜ユニット'] == '△'
+
+
+def test_terminal_circle_stops_the_trace_and_other_unit_terminal_is_not_taken_m65219_m65214(result):
+    """守るもの（ユーザー報告 2026-12-06。EE6892-610-01B）: DC PS1 の OUTPUT の端子は `⊘`（縁から外へ斜線が伸びる円）。芯線をたどるとき円の縁で止めるので OUTPUT・ピン `-` が読め、
+    MASTER の OUTPUT に着く M65217・M65219 と、SLAVE の M65218 は、展開接続図・一覧表とも端末1（ユニット・モジュール・機器符号）が ○。端末2 のユニットは反対側が `CATHODE` の領域なので ×。
+    M65214（一覧表は `DC PS1 (SLAVE)`）は矢印が MASTER 側の記号を指すので、括弧の語（SLAVE と MASTER）が食い違い、ユニットが ×、
+    その端の端子（OUTPUT）も採らず ×（`別のユニットの端子`）で、viewer は展開接続図の OUTPUT を強調しない。"""
+    from model import cable_focus
+    for cable, line in (('M65217', 10), ('M65218', 11), ('M65219', 12)):
+        row = row_of(result, cable, 'EE6892-365-61C', line)
+        assert (row['cells']['端末1｜ユニット'], row['cells']['端末1｜モジュール'], row['cells']['端末1｜機器符号']) == ('○', '○', '○'), cable
+        assert row['cells']['端末2｜ユニット'] == '×', cable
+    row = row_of(result, 'M65214', 'EE6892-365-61C', 7)
+    assert (row['cells']['端末1｜ユニット'], row['cells']['端末1｜機器符号']) == ('×', '×')
+    assert '括弧の中が違う: SLAVE ≠ GEXUS15・MASTER' in basis(result, row, '端末1｜ユニット') and '別のユニットの端子' in basis(result, row, '端末1｜機器符号')
+    sec = {s['drawing']: s for s in cable_focus.focus(result, 'M65214', 'EE6892-610-01B')}['EE6892-610-01B']
+    assert not any(m['text'] == 'OUTPUT' and m['symbol'] != '関連' for m in sec['marks'])            # 展開接続図の OUTPUT は強調しない（「関連」は viewer に出さない区分）
+    assert not any(s['item'] == '端末1｜機器符号' for s in row['shapes'])

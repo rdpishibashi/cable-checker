@@ -98,6 +98,7 @@ class Geo:
     curves: list = field(default_factory=list)
     leaders: list = field(default_factory=list)   # [(頂点列, src)]
     error: str = ''
+    tcircles: list = None                          # 端子の大きさの円（`_terminal_circles` が初回に作る）
 
 
 # ---------------------------------------------------------------- 収集
@@ -756,8 +757,22 @@ def narrow_rects(g, min_size=2.0, short_max=NARROW_MAX, long_max=NARROW_LONG_MAX
 MIN_CHAIN_LENGTH = 0.5
 
 
+def _terminal_circles(g):
+    """端子の大きさ（直径 `TERMINAL_CIRCLE_MIN`〜`TERMINAL_CIRCLE_MAX`）の CIRCLE の一覧（図面ごとに一度だけ作る）。"""
+    if g.tcircles is None:
+        g.tcircles = [c for c in g.curves if c.kind == 'CIRCLE' and TERMINAL_CIRCLE_MIN <= c.size[0] <= TERMINAL_CIRCLE_MAX]
+    return g.tcircles
+
+
+def _on_terminal_circle(g, P, tol=0.3):
+    return any(abs(math.dist(P, c.center) - c.size[0] / 2) < tol for c in _terminal_circles(g))
+
+
 def trace_wire(g, grid, k, start_pt=None, max_steps=60):
     """芯線 k を両方向に端点でつながる線分でたどり、両端点と経路を返す。分岐点で止める。
+
+    **端子の円（直径 1.9〜4.2）の縁に着いたら止める**（理由 `'circle'`）。端子の円 `⊘` は縁から外へ斜線が伸びる記号で（EE6892-610-01B の
+    DC PS1 の OUTPUT）、止めないと斜線に乗り移り、端末（円・名前・ピン）が読めない。
 
     Returns: [(端点, 止まった理由, 経路の線分番号)] × 2
     """
@@ -768,6 +783,9 @@ def trace_wire(g, grid, k, start_pt=None, max_steps=60):
         used = {k}
         reason = 'end'
         for _ in range(max_steps):
+            if _on_terminal_circle(g, cur):
+                reason = 'circle'
+                break
             nxt = []
             for j in grid.near(cur, 0.2):
                 if j in used:

@@ -807,3 +807,26 @@ def test_near_texts_are_the_texts_within_the_radius_of_the_cable_symbol_nearest_
     assert [n['dist'] for n in near] == sorted(n['dist'] for n in near) and all(n['dist'] <= 100 for n in near)
     assert all(n['anchor'] is not None for n in near)
 
+
+
+def test_wire_trace_stops_at_the_edge_of_a_terminal_circle_and_the_circle_gives_name_and_pin(tmp_path):
+    """守るもの（ユーザー報告 2026-12-06。EE6892-610-01B の M65219）: 芯線をたどる途中で端子の円（直径 1.9〜4.2）の縁に着いたら止める。端子の円 `⊘` は縁から外へ斜線が
+    伸びる記号で、止めないと斜線（同じ色の次の線分）に乗り移って別の点で終わり、端末（円・名前 OUTPUT・ピン）が読めなかった。"""
+    doc = ezdxf.new('R2010', setup=True)
+    msp = doc.modelspace()
+    _line(msp, (30, 0), (20, 0))                              # 芯線（円の縁 (20, 0) に着く）
+    msp.add_circle((18.7, 0), 1.3, dxfattribs={'color': 4})   # 端子の円（直径 2.6）。縁は x=20
+    _line(msp, (20, 0), (23, 3))                              # 縁から外へ伸びる斜線（同じ色）
+    _text(msp, 'OUTPUT', 18.7, 4)
+    _text(msp, '-', 18.7, -2.5)
+    path = tmp_path / 'EE0000-405-01A.dxf'
+    doc.saveas(path)
+    g, _ = sr.load(str(path))
+    grid = sr.Grid(g.segs)
+    k = next(i for i, s in enumerate(g.segs) if abs(s.a[1] - s.b[1]) < 0.01 and s.length > 5)
+    ends = {reason for _E, reason, _p in sr.trace_wire(g, grid, k)}
+    traces = sr.trace_wire(g, grid, k)
+    stopped = [(E, p) for E, reason, p in traces if reason == 'circle']
+    assert stopped and all(abs(E[0] - 20) < 0.01 and abs(E[1]) < 0.01 and len(p) == 1 for E, p in stopped)      # 縁 (20, 0) で止まり、斜線へ進まない
+    term = sr.circle_terminal(g, stopped[0][0])
+    assert (term['kind'], term['connector'], term['pin']) == ('circle', 'OUTPUT', '-') and ends >= {'circle'}

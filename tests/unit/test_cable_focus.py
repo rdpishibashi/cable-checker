@@ -54,6 +54,7 @@ def test_focus_orders_sections_and_marks_related_texts_purple():
     assert ('S1', '△') in syms('W1') and ('S2', '関連') in syms('W1') and ('M1', '関連') in syms('W1')   # 選ばなかった行 6 は関連
     assert syms('F1') == {('(WH)', '×')}
     assert ('M1', '関連') in syms('S1') and ('CN1', '×') in syms('S1')        # 使わなかった出現2 のラベルは関連
+    assert any(m['text'] == 'M1' and m['anchor'] == (1.0, 50.0) and m['symbol'] == '○' for m in by['S1']['marks'])   # 照合に使わない出現2 のラベルも ○（ユーザー決定 2026-12-06。`]` 形の記号の `#1780`）
 
 
 def test_counts_take_the_heaviest_symbol_per_text_and_label_has_all_four_symbols():

@@ -8,7 +8,7 @@
 import re
 
 from .cell_values import awg_sizes, code_matches_name, codes as _codes, is_color as _is_color, item_column, side as _side, size_key, squash as _squash, values as _values
-from .symbols import NA, OK, UNREAD, worst as _worst
+from .symbols import NA, OK, WEAK, worst as _worst
 
 
 def _cmp(cells, col, kind):
@@ -20,6 +20,11 @@ def _cmp(cells, col, kind):
 def _combine(*syms):
     syms = [s for s in syms if s]
     return _worst(syms) if syms else NA
+
+
+def _other_unit(cells, i):
+    """端末 i の機器符号のセルが「別のユニットの端子」（ユニットの括弧の語が食い違う）で、その端の端子を採らないか。"""
+    return any(getattr(c, 'other_unit', False) for c in cells[item_column(f'端末{i}', '機器符号')])
 
 
 def _marks_of(drawing, refs, symbol, item):
@@ -118,9 +123,11 @@ def row_marks(list_name, row, cells, ch, sel, pick, mat, fab_conns):
         if remark_ref and remark_sym:
             out += _marks_of(dn, [remark_ref], remark_sym, 'ケーブル｜種類')
         for i in (1, 2):
-            for cell_col in ('ユニット', 'モジュール', '機器符号'):                   # 読めない端末の近くにある同じ文字を ？ の文字色で示す
+            for cell_col in ('ユニット', 'モジュール', '機器符号'):                   # 読めない端末の近くにある同じ文字を △ の文字色で示す
                 for cell in cells[col(f'端末{i}', cell_col)]:
-                    out += _marks_of(dn, [(h['text'], h['anchor']) for h in getattr(cell, 'near', [])], UNREAD, f'端末{i}｜{cell_col}')
+                    out += _marks_of(dn, [(h['text'], h['anchor']) for h in getattr(cell, 'near', [])], WEAK, f'端末{i}｜{cell_col}')
+            if _other_unit(cells, i):
+                continue                                 # ユニットが違う端は、端の名前・ピンを強調しない（別のユニットの端子）
             side = orient['sides'][i]
             code_sym = _combine(_cmp(cells, col(f'端末{i}', '機器符号'), '展開接続図'))
             list_codes = _codes(row.get(f'端末{i}_機器符号'))
@@ -204,6 +211,8 @@ def row_shapes(cells, pick, mat, fab_conns, row=None):
         if w.get('_path'):
             out.append(_shape(dn, 'lines', w['_path'], _wire_symbol(r) if r else NA, '芯線'))
     for i in (1, 2):
+        if _other_unit(cells, i):
+            continue                                     # ユニットが違う端の端末（枠・円）は塗らない
         code_sym = _combine(_cmp(cells, item_column(f'端末{i}', '機器符号'), '展開接続図'))
         list_codes = _codes((row or {}).get(f'端末{i}_機器符号'))
         for w in occ['wires']:

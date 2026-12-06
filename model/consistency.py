@@ -92,6 +92,8 @@ B_NO_ROW = '対応する行が無い'
 B_EMPTY = '値が空'
 B_BY_WNO = 'W No. 列で特定'
 B_NEAR_TEXT = '近くに同じ文字'
+B_PAREN_MISMATCH = '括弧の中が違う'
+B_OTHER_UNIT = '別のユニットの端子'
 
 # SG・SH（シールド・ドレイン線）の線番
 _DRAIN = {'SG', 'SH'}
@@ -402,7 +404,8 @@ class _Cell:
         self.sources = []            # 参照した図面の図番
         self.note = note             # 比較が1つも無いときの理由
         self.decided = []            # 展開接続図でユニットを決めた文字 [(記号, 文字)]（viewer の強調が使う。照合を二重にしないため）
-        self.near = []               # 読めない端末の「近くに同じ文字」[{'text', 'anchor'}]（viewer が文字を ？ の色にする）
+        self.near = []               # 読めない端末の「近くに同じ文字」[{'text', 'anchor'}]（viewer がその文字を △ の色にする）
+        self.other_unit = False      # ユニットが違う（括弧の語が食い違う）ので、この端末の端子は採らない（viewer は端の名前・ピン・端末の図形を強調しない）
 
     def add(self, kind, symbol, basis):
         self.comparisons.append((kind, symbol, basis))
@@ -592,7 +595,12 @@ def _is_single_multicore(row, occ, n_fab_conns):
 
 # ---------------------------------------------------------------- 項目ごとの判定
 
-def _unit_405_one(ctx, u, m, ev, gnd):
+def _paren_words(s):
+    """名前の括弧の中の語（NFKC・空白を詰めた大文字の集合）。`DC PS1 R1(MASTER) (GEXUS15)` → {MASTER, GEXUS15}。"""
+    return {re.sub(r'\s+', '', w).upper() for w in re.findall(r'\(([^)]*)\)', unicodedata.normalize('NFKC', s or '')) if w.strip()}
+
+
+def _unit_405_found(ctx, u, m, ev, gnd):
     """展開接続図で、ユニット名 u（＋モジュール m）が端末の位置に当たるか。上から順に、最初に決まったもの。
 
     Returns: (記号, 根拠, ユニットを決めた文字 または None)
@@ -617,12 +625,30 @@ def _unit_405_one(ctx, u, m, ev, gnd):
         return WEAK, f'{B_NEARBY}（{nearest[1]}、{nearest[0]:.0f}）', nearest[2]
     if gnd:
         return NA, B_GND_EXCLUDED, None
+    # 最も近いのは別のユニット名でも、近傍（NEAR_LABEL_DIST 以内）にこの端末自身のユニット名があれば △（M39011 の BH34: 別ケーブルの TH01 のほうが近い）
+    own = [x for x in near if _unit_key(x[1]) in want]
+    if own:
+        d = min(own)
+        return WEAK, f'{B_NEARBY}（{d[1]}、{d[0]:.0f}）', d[2]
     detail = [f'端末を含む領域: {"、".join(ev["regions"][:4]) or "なし"}']
     if ev['devices']:
         detail.append(f'機器: {"、".join(ev["devices"][:4])}')
     if nearest:
         detail.append(f'最も近いユニット名: {nearest[1]}（{nearest[0]:.0f}）')
     return NG, '合わない（' + '／'.join(detail) + '）', None
+
+
+def _unit_405_one(ctx, uv, m, ev, gnd):
+    """展開接続図で、一覧表のユニット名 uv（＋モジュール m）が端末の位置に当たるか（`_unit_405_found`）。
+
+    決まった文字（領域名・機器・近傍）と一覧表の名前の**両方に括弧の語**があり共通の語が無いときは、ユニットが違う（DC PS1 (SLAVE) と DC PS1 R1(MASTER)）ので ×。
+    Returns: (記号, 根拠, ユニットを決めた文字 または None, 括弧の語が違って × にしたときの決まった文字〈そうでなければ ''〉)"""
+    sym, basis, text = _unit_405_found(ctx, _unit_key(uv), m, ev, gnd)
+    if sym in (OK, WEAK) and text:
+        lw, nw = _paren_words(uv), _paren_words(text)
+        if lw and nw and not (lw & nw):
+            return NG, f"合わない（{B_PAREN_MISMATCH}: {'・'.join(sorted(lw))} ≠ {'・'.join(sorted(nw))}。{text}）", None, text
+    return sym, basis, text, ''
 
 
 def _terminal_cells(ctx, row, i, sel, mine, pick, fabs=(), fab_ok=False):
@@ -706,12 +732,20 @@ def _terminal_cells(ctx, row, i, sel, mine, pick, fabs=(), fab_ok=False):
                 unit_cell.add('展開接続図', UNREAD, f'{B_UNREAD}（端末のラベルが取れない）')
                 mod_cell.add('展開接続図', UNREAD, f'{B_UNREAD}（端末のラベルが取れない）')
             else:
+                other_units = []
                 for uv in units:
-                    sym, basis, text = _unit_405_one(ctx, _unit_key(uv), m, ev, gnd)
+                    sym, basis, text, other = _unit_405_one(ctx, uv, m, ev, gnd)
+                    other_units.append(other)
                     unit_cell.add('展開接続図', sym, basis if len(units) == 1 else f'{uv}: {basis}')
                     if text:
                         decided.append(text)
                         unit_cell.decided.append((sym, text))
+                if other_units and all(other_units):
+                    # ユニットの値がすべて「括弧の中が違う」で ×＝この端は別のユニット（DC PS1 (SLAVE) の端末に MASTER の OUTPUT）。端子も採らない
+                    code_cell.other_unit = True
+                    if codes:
+                        code_cell.comparisons = [x for x in code_cell.comparisons if x[0] != '展開接続図']
+                        code_cell.add('展開接続図', NG, f"{B_OTHER_UNIT}（{'、'.join(dict.fromkeys(other_units))}）")
                 if m:
                     title = pick['title']
                     if any(m in _nfkc_squash(t) for t in decided) or (decided and m in _nfkc_squash(title)):
@@ -1237,22 +1271,36 @@ def _belongs_to_other_occurrence(ctx, row, pick, conn):
 
 
 def _near_text_hints(row, i, pick, unit_cell, mod_cell, code_cell):
-    """端末 i のユニット・モジュール・機器符号が「？ 読めない」のとき、展開接続図のケーブル記号の中心から半径内（`schematic_reader.NEAR_TEXT_RADIUS`）に、
-    一覧表の値と同じ文字（完全一致。NFKC・空白・大小文字を無視。`GND` を含む値は除く）があれば、根拠に足し（判定は ？ のまま）、viewer 用に `cell.near` へ入れる。"""
-    near = (pick['occ'].get('_near_texts') or []) if pick is not None else []
+    """端末 i のユニット・モジュール・機器符号が「？ 読めない」のとき、展開接続図の**このケーブルのすべての出現**のケーブル記号の中心から半径内
+    （`schematic_reader.NEAR_TEXT_RADIUS`）に、一覧表の値と同じ文字（完全一致。NFKC・空白・大小文字を無視。`GND` を含む値は除く）があれば、
+    そのセルの展開接続図の「？」の比較を「近くに同じ文字」の △（一致だが根拠が弱い）に置き換え、viewer 用に `cell.near` へ入れる。
+    同じ文字（基準点）が複数の出現から見つかったら最も近い距離。照合に使わない出現（`#1780` のような `]` 形の記号）の近くも探す。"""
+    if pick is None:
+        return
+    best = {}
+    for occ in pick['drawing']['schematic']['occurrences']:
+        if occ['cable'] != row['ケーブル番号']:
+            continue
+        for t in occ.get('_near_texts') or []:
+            if t['anchor'] not in best or t['dist'] < best[t['anchor']]['dist']:
+                best[t['anchor']] = t
+    near = sorted(best.values(), key=lambda t: t['dist'])
     if not near:
         return
     for cell, field, getter in ((unit_cell, f'端末{i}_ユニット', _values), (mod_cell, f'端末{i}_モジュール', _values), (code_cell, f'端末{i}_機器符号', _codes)):
         if cell.symbol != UNREAD:
             continue
+        found = []
         for value in getter(row.get(field)):
             key = _nfkc_squash(value)
             if not key or 'GND' in key:
                 continue
-            for t in near:
-                if _nfkc_squash(t['text']) == key and t['anchor'] not in [n['anchor'] for n in cell.near]:
-                    cell.add('展開接続図', UNREAD, f"{B_NEAR_TEXT}（{t['text']}、距離 {round(t['dist'])}）")
-                    cell.near.append({'text': t['text'], 'anchor': t['anchor']})
+            found += [t for t in near if _nfkc_squash(t['text']) == key and t not in found]
+        if found:
+            cell.comparisons = [x for x in cell.comparisons if not (x[0] == '展開接続図' and x[1] == UNREAD)]
+            for t in found:
+                cell.add('展開接続図', WEAK, f"{B_NEAR_TEXT}（{t['text']}、距離 {round(t['dist'])}）")
+                cell.near.append({'text': t['text'], 'anchor': t['anchor']})
 
 
 def _evaluate_row(ctx, list_name, row):

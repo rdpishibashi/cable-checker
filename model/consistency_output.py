@@ -53,10 +53,18 @@ DEFECT_SYMBOLS = (NG, UNREAD, WEAK)                                           # 
 CABLE_ONLY_405, CABLE_WITH_405, CABLE_NO_405, CABLE_ALL = '405only', 'with405', 'no405', 'all'
 CABLE_STATUS_COLORS = {
     CABLE_ONLY_405: ('#FEF1F5', '#9C0006'),     # 展開接続図だけ＝ピンク
-    CABLE_WITH_405: ('#FFF6D5', '#9C6500'),     # 展開接続図と、ほかの図面のどれか（揃っていない）＝黄（展開接続図と存在している図面のセル）
-    CABLE_NO_405: ('#FFF6D5', '#9C6500'),       # 展開接続図が無く、ほかの図面のどれか＝黄（存在している図面のセル）
+    CABLE_WITH_405: ('#FFF6D5', '#9C6500'),     # 展開接続図と、ほかの図面のどれか（揃っていない）＝黄
+    CABLE_NO_405: ('#FFF6D5', '#9C6500'),       # 展開接続図が無く、ほかの図面のどれか＝黄
     CABLE_ALL: ('#EAF7EC', '#006100'),          # すべて揃っている＝緑
 }
+
+# プレビューの「ケーブル記載図面」の色の説明（シートを選んだときだけ、プルダウンの下に出す。色の意味は上の CABLE_STATUS_COLORS と不備の欄の SYMBOL_COLORS）
+CABLE_DRAWINGS_COLOR_NOTE = [
+    'ケーブル番号の色（記載している図面）：緑＝展開接続図・ケーブル一覧表・線番設定表・ケーブル製作図がすべて揃っている／'
+    '黄＝記載されていない図面があり、揃っていない／ピンク＝展開接続図にだけ記載されている',
+    '不備の欄の色：赤（ピンク地に赤い文字）＝記載内容に不備・不整合がある／黄＝記載内容に曖昧な点がある（根拠が弱い一致）／'
+    '青＝図面から読み取れず、図面での確認が必要',
+]
 
 SUMMARY_COLUMNS = ['項目', *SYMBOLS, '件数']
 DETAIL_COLUMNS = ['ケーブル番号', '一覧表の図番', '一覧表の行', '項目', '判定', '一覧表の値', '線番設定表の値', '製作図の値',
@@ -420,7 +428,7 @@ def preview_sheets(result, include_details=True):
 def sheet_colors(name, frame, cable_rows=None):
     """シートのセルの色 `{(行の位置〈0 始まり〉, 列名): (背景, 文字)}`。Excel の書き込みとプレビューの色づけが同じものを使う（別実装にしない）。
 
-    照合明細: 行ごとに判定の色（薄い緑・黄・ピンク・青。－ は色なし）／ケーブル記載図面: ケーブル番号と存在する図面の図番のセルは行の区分の色、
+    照合明細: 行ごとに判定の色（薄い緑・黄・ピンク・青。－ は色なし）／ケーブル記載図面: ケーブル番号のセルだけ行の区分の色（図番の列は色なし）、
     不備の欄は載せた記号のうち最も重いものの色（備考は色なし）／記号の説明: 記号のセルと viewer の文字色のセル。ほかのシートは色なし。"""
     colors = {}
     if name == DETAIL_SHEET:
@@ -429,10 +437,7 @@ def sheet_colors(name, frame, cable_rows=None):
                 colors.update({(i, c): SYMBOL_COLORS[symbol] for c in frame.columns})
     elif name == CABLE_DRAWINGS_SHEET and cable_rows is not None:
         for i, r in enumerate(cable_rows):
-            colors[(i, 'ケーブル番号')] = CABLE_STATUS_COLORS[r['status']]
-            for k in DRAWING_COLUMNS:
-                if r['drawings'][k]:
-                    colors[(i, k)] = CABLE_STATUS_COLORS[r['status']]
+            colors[(i, 'ケーブル番号')] = CABLE_STATUS_COLORS[r['status']]          # 図番の列は色なし（記載している図面の状態はケーブル番号のセルだけで示す）
             for k in DEFECT_COLUMNS:
                 symbol = r['defects'].get(k, ('', None))[1]
                 if symbol:

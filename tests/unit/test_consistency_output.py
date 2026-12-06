@@ -238,22 +238,22 @@ def test_cable_drawings_status_is_decided_by_which_kinds_of_drawings_exist():
 
 def test_cable_drawings_cells_are_colored_by_row_status_in_the_workbook():
     """守るもの: Excel のケーブル記載図面のセル色。緑＝すべて揃う／ピンク＝展開接続図だけ／黄＝揃っていない（展開接続図とほかの図面のどれか〈2026-12-06 に青から黄へ。
-    実データの68行は線番設定表だけが無い〉・展開接続図が無くほかの図面）。色が付くのは存在するセルとケーブル番号。備考は色なし。
+    実データの68行は線番設定表だけが無い〉・展開接続図が無くほかの図面）。**色が付くのはケーブル番号のセルだけ**（ユーザー決定 2026-12-06。図番の4列は色なし）。備考は色なし。
     不備の欄は載せた記号のうち最も重いものの色（△ 黄・× ピンク。照合明細と同じ）で、空は色なし。"""
     result = make_result()
     ws = openpyxl.load_workbook(io.BytesIO(build_workbook(result)))[out.CABLE_DRAWINGS_SHEET]
     fills = lambda r: [c.fill.fgColor.rgb[-6:] if c.fill.fill_type else None for c in ws[r]]   # noqa: E731
     # 列: ケーブル番号・備考・展開接続図・一覧表・線番設定表・製作図・不備4（展開接続図・一覧表・線番設定表・製作図）
-    assert fills(2) == ['EAF7EC', None, 'EAF7EC', 'EAF7EC', 'EAF7EC', 'EAF7EC', None, 'FFF6D5', None, 'FEF1F5']
-    assert fills(3) == ['FEF1F5', None, 'FEF1F5', None, None, None, None, None, None, None]
-    assert fills(4) == ['FFF6D5', None, None, None, 'FFF6D5', None, None, None, None, None]
+    assert fills(2) == ['EAF7EC', None, None, None, None, None, None, 'FFF6D5', None, 'FEF1F5']             # 図番の列は色なし（ケーブル番号のセルだけ区分の色）
+    assert fills(3) == ['FEF1F5', None, None, None, None, None, None, None, None, None]
+    assert fills(4) == ['FFF6D5', None, None, None, None, None, None, None, None, None]
     assert ws['H2'].alignment.wrap_text and ws.freeze_panes == 'B2'
-    # 黄: 展開接続図と、存在しているほかの図面（線番設定表だけ。揃っていない）
+    # 黄: 展開接続図と、存在しているほかの図面（線番設定表だけ。揃っていない）。色はケーブル番号のセルだけ
     result['extracts']['393'][3]['cables'] = []
     by_name(result['drawings'], LIST_NAME)['list_rows'] = []
     ws = openpyxl.load_workbook(io.BytesIO(build_workbook(result)))[out.CABLE_DRAWINGS_SHEET]
     assert [r['status'] for r in out.cable_drawing_rows(result)][0] == 'with405'
-    assert [c.fill.fgColor.rgb[-6:] if c.fill.fill_type else None for c in ws[2]][:6] == ['FFF6D5', None, 'FFF6D5', None, 'FFF6D5', None]
+    assert [c.fill.fgColor.rgb[-6:] if c.fill.fill_type else None for c in ws[2]][:6] == ['FFF6D5', None, None, None, None, None]
 
 
 def test_defect_columns_hold_only_comparisons_that_are_not_ok_and_split_by_item():

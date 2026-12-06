@@ -17,6 +17,7 @@ from . import cable_list_table, legend
 from .cable_compare import count_rows
 from .consistency import (ITEM_COLUMNS, ITEMS, KIND_FAB, KIND_LIST, KIND_SCHEMATIC, KIND_WIRE, NA, SEP, SET_393,
                           SET_405, SYMBOLS, drawing_relations, fab_drawings_by_cable, pattern_resolutions)
+from .cable_extractor import CABLE_BODY
 from .cell_values import codes as _codes, values as _values
 from .excel_output import display_width
 from .symbols import EXCEL_COLORS, NG, UNREAD, VIEWER_COLORS, WEAK, worst
@@ -41,8 +42,8 @@ FIXED_SHEET_NAMES = [INDEX_SHEET, RELATION_SHEET, CABLE_DRAWINGS_SHEET, DETAIL_S
                      SUMMARY_SHEET, LEGEND_SHEET]
 # 「照合詳細を含む」がオフのときのシート（照合明細より前）
 BASIC_SHEET_NAMES = FIXED_SHEET_NAMES[:FIXED_SHEET_NAMES.index(DETAIL_SHEET)]
-SET_LABELS = {SET_405: '展開接続図（405）', SET_393: 'ケーブル図（393）'}
-INDEX_COLUMNS = ['セット', '図番', 'タイトル', 'サブタイトル', '図面の種類', 'ケーブル数', '備考']
+INDEX_COLUMNS = ['図面の種類', '図番', 'タイトル', 'サブタイトル', 'ケーブル数', '備考']
+OTHER_KIND = 'その他'                                                         # 図面の種類が決まらなかった図面
 REMARK_COLUMN = '備考'
 DEFECT_SCHEMATIC, DEFECT_LIST, DEFECT_WIRE, DEFECT_FAB = '展開接続図不備', 'ケーブル一覧表不備', '線番設定表不備', 'ケーブル製作図不備'
 DEFECT_COLUMNS = [DEFECT_SCHEMATIC, DEFECT_LIST, DEFECT_WIRE, DEFECT_FAB]
@@ -295,8 +296,26 @@ def pattern_frame(result):
     return _apply(frame, ['備考'], groups=(), items=(' ／ ',))          # 備考は参照元の文字を ` ／ ` でつないだもの（文の中の `,`・`／` は分けない）
 
 
+def _wno_cables(rows):
+    """一覧表・線番設定表の行の「W No.」（ケーブル番号）欄にあるユニークなケーブル番号の数（`consistency.table_cables` と同じく `CABLE_BODY` に完全一致する番号だけ）。"""
+    body = re.compile(CABLE_BODY)
+    return len({c for r in rows for c in _values(r.get('ケーブル番号')) if body.fullmatch(c)})
+
+
+def _index_cable_counts(drawing, extract):
+    """図面一覧の「図面の種類」と「ケーブル数」。種類ごとに1行（複数の種類は改行で並べる）。
+    展開接続図: 図面にあるユニークなケーブル番号の数／ケーブル製作図: 図面にある（線番／PIN の）表の数／線番設定表・ケーブル一覧表: W No. 欄のユニークなケーブル番号の数。
+    種類が決まらない図面は `その他`（図面にあるユニークなケーブル番号の数）。Returns: (図面の種類の文字列, ケーブル数〈種類が1つなら整数、複数なら改行で並べた文字列〉)。"""
+    unique = len({c['cable'] for c in extract['cables']})
+    counts = {KIND_SCHEMATIC: unique, KIND_FAB: drawing.get('fab_tables', 0),
+              KIND_WIRE: _wno_cables(drawing['wire_rows']), KIND_LIST: _wno_cables(drawing['list_rows'])}
+    kinds = drawing['kinds'] or [OTHER_KIND]
+    numbers = [counts.get(k, unique) for k in kinds]
+    return '\n'.join(kinds), numbers[0] if len(numbers) == 1 else '\n'.join(str(n) for n in numbers)
+
+
 def index_frame(result):
-    """抽出した図面の一覧（展開接続図のセット → ケーブル図のセット。それぞれ図番順）。"""
+    """抽出した図面の一覧（展開接続図のセット → ケーブル図のセット。それぞれ図番順）。列は 図面の種類（先頭）・図番・タイトル・サブタイトル・ケーブル数・備考。"""
     unused = set(result['unused'])
     extracts = {(drawing_set, r['drawing_number']): r for drawing_set, results in result['extracts'].items() for r in results}
     rows = []
@@ -304,8 +323,8 @@ def index_frame(result):
         for d in sorted((d for d in result['drawings'] if d['set'] == drawing_set), key=lambda d: d['drawing_number']):
             e = extracts[(drawing_set, d['drawing_number'])]
             remark = [x for x, on in (('文字が無い', d['no_text']), ('照合に使っていない', d['drawing_number'] in unused)) if on]
-            rows.append([SET_LABELS[drawing_set], d['drawing_number'], e['title'], e['subtitle'], '\n'.join(d['kinds']),
-                         len(e['cables']), '\n'.join(remark)])
+            kinds, count = _index_cable_counts(d, e)
+            rows.append([kinds, d['drawing_number'], e['title'], e['subtitle'], count, '\n'.join(remark)])
     return pd.DataFrame(rows, columns=INDEX_COLUMNS)
 
 

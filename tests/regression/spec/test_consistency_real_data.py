@@ -290,7 +290,12 @@ def test_excel_matches_preview_and_has_all_rows(result):
     assert list(sheets) == ['図面一覧', '図面の関係', 'ケーブル記載図面', '照合明細', '図番パターン照合', '展開接続図', 'ケーブル一覧表', '線番設定表',
                             '製作図の接続表', 'Summary', '記号の説明']
     index = sheets['図面一覧']
-    assert index.groupby('セット').size().to_dict() == {'展開接続図（405）': 23, 'ケーブル図（393）': 106}
+    # 「セット」欄は無く、図面の種類が先頭（ユーザー指示 2026-12-06）。ケーブル数は種類ごと: 製作図は表の数（以前は 0）、一覧表・線番設定表は W No. 欄のユニークな番号の数
+    assert 'セット' not in index.columns and list(index.columns)[0] == '図面の種類'
+    assert index.groupby('図面の種類').size().to_dict() == {'展開接続図': 18, 'ケーブル製作図': 72, '線番設定表': 17, 'ケーブル一覧表': 12, 'その他': 10}
+    count = lambda name: index[index['図番'] == name].iloc[0]['ケーブル数']   # noqa: E731
+    assert [count(n) for n in ('EE3298-594-96B', 'EE3298-574-01A', 'EE3298-534-07D', 'EE3298-545-28A')] == [7, 1, 2, 4]
+    assert [count(n) for n in ('EE3805-638-01D', 'EE6892-365-61C', 'EE6892-610-01B')] == [82, 17, 17]                   # W No. 欄の番号の数・展開接続図の番号の数（以前と同じ）
     assert (index['備考'] == '照合に使っていない').sum() == 7 and index[index['備考'] != '照合に使っていない']['備考'].eq('').all()
     wb = build_workbook(result)
     book = pd.read_excel(io.BytesIO(wb), sheet_name=None, keep_default_na=False)

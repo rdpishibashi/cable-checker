@@ -21,7 +21,7 @@
   wire_rows（線番設定表の行。`'_lines'` に接続先ごとの行）, wire_notes（注記の製作図パターン）,
   fab_wire_numbers（製作図の線番の表にある `*n` の n）, fab_notes（注記の線番設定表パターン）,
   fab_texts（図面の全文字。削除済みを除く）, fab_text（その文字を空白なし・大文字でつなげたもの）,
-  fab_conns（製作図の接続の明細）, schematic（展開接続図として読んだ結果。`schematic_reader.analyze_schematic()`）
+  fab_conns（製作図の接続の明細）, fab_tables（製作図の線番／PIN の表の数。図面一覧のケーブル数）, schematic（展開接続図として読んだ結果。`schematic_reader.analyze_schematic()`）
 """
 import itertools
 import os
@@ -106,7 +106,7 @@ _DRAIN = {'SG', 'SH'}
 def _empty_drawing(name, no_text=False, drawing_set=SET_393):
     return {'drawing_number': name, 'set': drawing_set, 'no_text': no_text, 'kinds': [], 'list_rows': [], 'wire_rows': [],
             'wire_notes': [], 'fab_wire_numbers': set(), 'fab_notes': [], 'fab_texts': [], 'fab_text': '',
-            'fab_conns': [], 'fab_text_refs': [], 'schematic': None}
+            'fab_conns': [], 'fab_text_refs': [], 'fab_tables': 0, 'schematic': None}
 
 
 def analyze_drawing(path, name, doc=None):
@@ -164,6 +164,7 @@ def analyze_drawing(path, name, doc=None):
         'fab_text': _squash(' '.join(t for t, _ in fab['text_refs'])),
         'fab_text_refs': fab['text_refs'],
         'fab_conns': fab_drawing.connection_rows(fab),
+        'fab_tables': len(fab['tables']),
         'schematic': None,          # 2段目（analyze_uploads）が展開接続図として読んだときだけ入る
     }
 

@@ -26,7 +26,7 @@ def make_result():
     """393 の連鎖＋展開接続図。色（製作図 (WH) と 405 (BK)）だけ × になる。線番設定表にだけあるケーブルの行も足す。"""
     drawings = with_schematic(build(), keep_wire_table=True, row={'端末2_モジュール': 'R1'})
     by_name(drawings, FAB_NAME).update(
-        fab_texts=['R2-3.5', 'CONN', 'ACCESSORY CABLE'],
+        fab_tables=2, fab_texts=['R2-3.5', 'CONN', 'ACCESSORY CABLE'],
         fab_conns=[{'端の数': 2, '端1_表': 'CN1', '端1_位置': '左', '端1_行': 1, '端1_線番': '*1', '端1_PIN No.': '',
                     '端2_表': 'CN2', '端2_位置': '右', '端2_行': 1, '端2_線番': '', '端2_PIN No.': 'A',
                     'ラベル': '(BK)', '削除されたラベル': ''},
@@ -190,16 +190,19 @@ def test_pattern_sheet_shows_pattern_resolution():
 
 # ---------------------------------------------------------------- 図面一覧・ケーブル記載図面
 
-def test_index_sheet_lists_the_drawings_of_both_sets_with_titles_kinds_and_remarks():
-    """守るもの: 図面一覧は展開接続図のセット → ケーブル図のセットの順（それぞれ図番順）で、タイトル・図面の種類・ケーブル数・備考を持つ。"""
+def test_index_sheet_lists_the_drawings_of_both_sets_with_kind_first_and_cable_counts_by_kind():
+    """守るもの（ユーザー指示 2026-12-06）: 図面一覧は展開接続図のセット → ケーブル図のセットの順（それぞれ図番順）。「セット」欄は無く、「図面の種類」が先頭。
+    ケーブル数は種類ごとの定義 — 展開接続図: 図面にあるユニークなケーブル番号の数／ケーブル製作図: 図面にある表の数（以前は抽出結果のケーブル番号の数で 0）／
+    線番設定表・ケーブル一覧表: W No. 欄のユニークなケーブル番号の数。種類が決まらない図面は `その他`。"""
     index = dict(preview_sheets(make_result()))[out.INDEX_SHEET]
-    assert list(index.columns) == out.INDEX_COLUMNS
+    assert list(index.columns) == out.INDEX_COLUMNS == ['図面の種類', '図番', 'タイトル', 'サブタイトル', 'ケーブル数', '備考']
     assert index['図番'].tolist() == [SCH_NAME, 'EE0002-002-02A', FAB_NAME, WIRE_NAME, LIST_NAME]
     sch = index.iloc[0]
-    assert (sch['セット'], sch['タイトル'], sch['図面の種類'], sch['ケーブル数']) == (
-        '展開接続図（405）', 'ELECTRICAL SCHEMATIC DIAGRAM', '展開接続図', 2)
+    assert (sch['図面の種類'], sch['タイトル'], sch['ケーブル数']) == ('展開接続図', 'ELECTRICAL SCHEMATIC DIAGRAM', 2)
     lst = index[index['図番'] == LIST_NAME].iloc[0]
-    assert (lst['セット'], lst['サブタイトル'], lst['図面の種類'], lst['ケーブル数']) == ('ケーブル図（393）', 'ケーブル一覧表', 'ケーブル一覧表', 1)
+    assert (lst['図面の種類'], lst['サブタイトル'], lst['ケーブル数']) == ('ケーブル一覧表', 'ケーブル一覧表', 1)
+    assert [(k, n) for k, n in zip(index['図面の種類'], index['ケーブル数'])] == [
+        ('展開接続図', 2), ('その他', 0), ('ケーブル製作図', 2), ('線番設定表', 2), ('ケーブル一覧表', 1)]
     assert index[index['図番'] == 'EE0002-002-02A'].iloc[0]['備考'] == '照合に使っていない'
     assert (index['備考'] == '').sum() == 4
 
@@ -224,6 +227,20 @@ def test_cable_drawings_sheet_lists_the_drawings_that_carry_each_cable_and_its_f
          '芯線 色: 展開接続図 × 合わない: (WH)'],
         ['M70001', '備考M70001', SCH_NAME, '', '', '', '', '', '', ''],
         ['M99999', '備考M99999', '', '', WIRE_NAME, '', '', '', '', '']]
+
+
+def test_index_cable_count_per_kind_unique_w_no_fab_tables_other_and_several_kinds():
+    """守るもの（ユーザー指示 2026-12-06）: 線番設定表・ケーブル一覧表のケーブル数は W No. 欄のユニークなケーブル番号の数（同じ番号の複数行は1つ。`CABLE_BODY` に合わない `X03110` は数えない）。
+    製作図は表の数。種類なしは `その他`（抽出結果のユニークな番号の数）。複数の種類を持つ図面は、種類ごとに改行で並べる。"""
+    ext = extract('EE0001-001-01A', ['M10001', 'M10002', 'M10003'])
+    rows = [{'ケーブル番号': c} for c in ('M10001', 'M10001', 'M10002', 'X03110')]
+    assert out._index_cable_counts({'kinds': ['ケーブル一覧表'], 'list_rows': rows, 'wire_rows': []}, ext) == ('ケーブル一覧表', 2)
+    assert out._index_cable_counts({'kinds': ['線番設定表'], 'list_rows': [], 'wire_rows': rows}, ext) == ('線番設定表', 2)
+    assert out._index_cable_counts({'kinds': ['ケーブル製作図'], 'fab_tables': 3, 'list_rows': [], 'wire_rows': []}, ext) == ('ケーブル製作図', 3)
+    assert out._index_cable_counts({'kinds': ['展開接続図'], 'list_rows': [], 'wire_rows': []}, ext) == ('展開接続図', 3)
+    assert out._index_cable_counts({'kinds': [], 'list_rows': [], 'wire_rows': []}, ext) == ('その他', 3)
+    both = {'kinds': ['ケーブル一覧表', '線番設定表'], 'list_rows': rows, 'wire_rows': rows[:1]}
+    assert out._index_cable_counts(both, ext) == ('ケーブル一覧表\n線番設定表', '2\n1')
 
 
 def test_cable_drawings_status_is_decided_by_which_kinds_of_drawings_exist():

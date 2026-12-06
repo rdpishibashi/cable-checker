@@ -143,3 +143,30 @@ def test_output_judgments_live_outside_consistency_output():
     judgments = {'index_misspellings', 'index_cable_counts', 'index_rows', 'cable_defects', 'cable_remarks', 'cable_drawing_rows', 'defect_column',
                  '_kind_from_title', '_index_cable_counts', '_wno_cables', '_defect_column'}
     assert not (defined & judgments), defined & judgments
+
+
+# ---------------------------------------------------------------- 段階3: 制御層（controller）
+
+ROOT = os.path.join(MODEL, '..')
+
+
+def _absolute_imports(path):
+    """ファイルが import するトップレベルのパッケージ名の集合（`import x.y`・`from x.y import z` → x。相対 import は除く）。"""
+    tree = ast.parse(open(path, encoding='utf-8').read())
+    found = {a.name.split('.')[0] for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+    found |= {n.module.split('.')[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.level == 0 and n.module}
+    return found
+
+
+def _py_files(folder):
+    return [os.path.join(d, f) for d, _, files in os.walk(os.path.join(ROOT, folder)) for f in files if f.endswith('.py')]
+
+
+def test_the_layers_point_one_way_view_to_controller_to_model():
+    """守るもの: 画面（`app.py`）は `model` を直接 import せず、`controller` と `view` だけを使う。`controller` と `model` は streamlit に依存せず、
+    `model` は `controller`・`view` を import しない（画面 → 制御 → model の一方向）。`controller` は `view` に依存しない。"""
+    assert not (_absolute_imports(os.path.join(ROOT, 'app.py')) & {'model'})
+    for path in _py_files('controller'):
+        assert not (_absolute_imports(path) & {'streamlit', 'view', 'app'}), path
+    for path in _py_files('model'):
+        assert not (_absolute_imports(path) & {'streamlit', 'controller', 'view', 'app'}), path

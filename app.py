@@ -1,23 +1,13 @@
 """Cable-checker: 展開接続図（405）とケーブル図（393）の DXF から、ケーブル番号の抽出・比較と、
 ケーブル一覧表・線番設定表・ケーブル製作図・展開接続図の整合性チェックを1回で行う（View 層）。
 
-処理は model/ に置き、この画面は入力の受け取り・表示・ダウンロードだけを担う。
+処理は controller/（画面の操作）と model/ に置き、この画面は入力の受け取り・表示・ダウンロードだけを担う（model は直接 import しない）。
 画面は1つ（タブなし）。405 と 393 のアップローダーを左右に並べ、「整合性をチェック」で結果（分析結果プレビュー・図面の確認・Excel）を出す。
 「図面の確認」は図面ごとの開閉枠で viewer を出し、展開接続図でケーブルを選ぶと関連する図面を並べて照合の記号の色で強調する。
 """
-import os
-
 import streamlit as st
 
-from model import cable_focus
-from model.cable_extractor import dedupe_by_name, is_dwg_filename, is_target_filename
-from model.consistency import run_check
-from model.drawing_kinds import KIND_FAB, KIND_LIST, KIND_SCHEMATIC, KIND_WIRE, SET_393, SET_405
-from model.consistency_output import EXCEL_FILENAME as CHECK_FILENAME
-from model.consistency_output import build_workbook as build_check_workbook
-from model.consistency_output import CABLE_DRAWINGS_COLOR_NOTE, CABLE_DRAWINGS_SHEET
-from model.consistency_output import sheet_colors as check_sheet_colors
-from model.consistency_output import sheet_plan as check_sheet_plan
+from controller import check
 from view import cable_viewer
 from view.preview_layout import column_widths, sheet_select_width, style_frame
 
@@ -25,37 +15,9 @@ st.set_page_config(page_title="Cable-checker", page_icon="🔌", layout="wide")
 
 CHECK_RESULT_KEY = 'check_result'  # {'sig': 入力の署名（405 の署名, 393 の署名）, 'result': run_check() の結果, 'errors': [...], 'xlsx': {照合詳細を含む: bytes}}
 INCLUDE_DETAILS_KEY = 'include_details_check'  # チェックボックス「照合詳細を含む」（既定はオフ＝基本の3シートだけ。オンで全11シート）
-SET_LABELS = {SET_405: '展開接続図（405）', SET_393: 'ケーブル図（393）'}
+SET_LABELS = {check.SET_405: '展開接続図（405）', check.SET_393: 'ケーブル図（393）'}
 SPINNER_TEXT = "図面を読み取っています…（図面の数によっては数十秒かかります）"
 SECTION_STATUS_TEXT = "結果をまとめています…"
-
-
-def _target_files(uploaded):
-    """入力ファイルから処理対象（図番形式の .dxf・同名は先の1件）を選ぶ。
-
-    Returns: (対象の UploadedFile リスト, 無視した件数, 同名でスキップした名前, DWG の名前)
-    DWG（図番形式の .dwg）は DXF でないので処理できない。無視した件数には含めない。
-    """
-    dwg = [f.name for f in uploaded if is_dwg_filename(f.name)]
-    targets = [f for f in uploaded if is_target_filename(f.name)]
-    keep, skipped = dedupe_by_name([f.name for f in targets])
-    ignored = len(uploaded) - len(targets) - len(dwg)
-    return [targets[i] for i in keep], ignored, skipped, dwg
-
-
-def _stem(name):
-    return os.path.splitext(name)[0]
-
-
-def _drop_names_of(files, other):
-    """`files` のうち、`other` と同じ名前（拡張子・大小文字無視）のものを除く。Returns: (残り, 除いた名前)"""
-    taken = {_stem(f.name).lower() for f in other}
-    kept = [f for f in files if _stem(f.name).lower() not in taken]
-    return kept, [f.name for f in files if _stem(f.name).lower() in taken]
-
-
-def _signature(files):
-    return tuple((f.name, f.size) for f in files)
 
 
 def _render_header():
@@ -125,7 +87,7 @@ def _render_uploader(drawing_set, label):
     """1つのセットのアップローダーと、受け取った内容の件数・警告。Returns: 処理対象の UploadedFile リスト。"""
     uploaded = st.file_uploader(f"{label}（複数可，フォルダ可）", accept_multiple_files=True,
                                 key=f'uploader_{drawing_set}')
-    files, ignored, skipped, dwg = _target_files(uploaded or [])
+    files, ignored, skipped, dwg = check.select_files(uploaded or [])
     if uploaded:
         st.caption(f"処理対象 {len(files)} 件（図番形式でないファイル {ignored} 件は無視）")
     for name in skipped:
@@ -143,27 +105,18 @@ def _run_check(files_405, files_393, sig):
         def on_progress(done, total, name, phase):
             status.caption(f"{phase} ({done + 1}/{total}): {name}")
 
-        result, errors = run_check([(f.name, f.getvalue()) for f in files_405],
-                                   [(f.name, f.getvalue()) for f in files_393], progress=on_progress)
+        result, errors = check.run_check([(f.name, f.getvalue()) for f in files_405],
+                                         [(f.name, f.getvalue()) for f in files_393], progress=on_progress)
         status.caption(SECTION_STATUS_TEXT)
-        xlsx = {include: build_check_workbook(result, include_details=include) for include in (True, False)}
+        xlsx = check.build_workbooks(result)
         status.empty()
     st.session_state[CHECK_RESULT_KEY] = {'sig': sig, 'result': result, 'errors': errors, 'xlsx': xlsx}
-
-
-def _drawing_options(files_405, files_393):
-    """「図面の確認」で選べる図面 {表示名: UploadedFile}（展開接続図 → 製作図の順、それぞれ図番順）。"""
-    options = {}
-    for drawing_set, files in ((SET_405, files_405), (SET_393, files_393)):
-        for f in sorted(files, key=lambda f: _stem(f.name)):
-            options[f"{_stem(f.name)}（{drawing_set}）"] = f
-    return options
 
 
 def _render_check_preview(result, include_details):
     """出力する Excel の中身のプレビュー（シートの組み立ては `preview_sheets()`。ダウンロードする Excel と同じ関数）。
     シートを操作したら、枠を開いたままにする（on_change。無条件に開くと初回から開いてしまう）。"""
-    sheets = {name: (frame, cable_rows) for name, frame, cable_rows in check_sheet_plan(result, include_details=include_details)}
+    sheets = {name: (frame, cable_rows) for name, frame, cable_rows in check.sheet_plan(result, include_details=include_details)}
     names = list(sheets)
     key, open_key = 'preview_sheet_check', 'preview_expanded_check'
 
@@ -172,19 +125,14 @@ def _render_check_preview(result, include_details):
 
     with st.expander("分析結果プレビュー", expanded=st.session_state.get(open_key, False)):
         sheet = st.selectbox("シートを選択", names, key=key, on_change=mark_expanded, width=sheet_select_width(names))
-        if sheet == CABLE_DRAWINGS_SHEET:
-            st.caption('  \n'.join(CABLE_DRAWINGS_COLOR_NOTE))                # 色の意味（Excel の色と同じ）。2つの説明は別の行にし、段落の隙間は空けない（1つの caption の中の改行）
+        if sheet == check.CABLE_DRAWINGS_SHEET:
+            st.caption('  \n'.join(check.CABLE_DRAWINGS_COLOR_NOTE))                # 色の意味（Excel の色と同じ）。2つの説明は別の行にし、段落の隙間は空けない（1つの caption の中の改行）
         frame, cable_rows = sheets[sheet]
         widths, table_width = column_widths(frame)
         column_config = {col: st.column_config.Column(width=px) for col, px in widths.items()}
         # Excel と同じ色（選んだシートだけ作る）。セル内の改行は st.dataframe では空白つなぎの1行に見える（Excel は改行・上詰め）
-        st.dataframe(style_frame(frame, check_sheet_colors(sheet, frame, cable_rows)), width=table_width, hide_index=True,
+        st.dataframe(style_frame(frame, check.sheet_colors(sheet, frame, cable_rows)), width=table_width, hide_index=True,
                      column_config=column_config, key='preview_table_check')
-
-
-def _section_title(role, drawing):
-    """図面の開閉枠の見出し（`種別 図番`）。viewer の左ウィンドウのタイトルにも同じものを使う。強調した文字の件数（×・？・△・○）は付けない。"""
-    return f"{role} {drawing}"
 
 
 def _viewer_section(title, role, drawing, uploaded, cable, marks=None, default_open=False, shapes=None):
@@ -198,16 +146,12 @@ def _viewer_section(title, role, drawing, uploaded, cable, marks=None, default_o
 
 
 def _related_drawings(texts, uploaded_by_stem):
-    """図中の参照 `(-xxx-xx)` の一覧（パターン・図中の文字・一致した図面）。表示用で、Excel の「図番パターン照合」は別（405 のセット内だけ）。"""
-    refs = cable_focus.drawing_refs(texts, uploaded_by_stem)
+    """図中の参照 `(-xxx-xx)` の一覧を表示する（一覧の組み立ては `check.related_drawings()`）。Returns: 参照のリスト。"""
+    refs = check.related_drawings(texts, uploaded_by_stem)
     if not refs:
         st.caption("関連図面（図中の参照 `(-xxx-xx)`）はありません。")
         return []
-    lines = ["**関連図面**（図中の参照 `(-xxx-xx)`。入力ファイルに一致する図面があれば、下の開閉枠で表示できます）"]
-    for r in refs:
-        found = '、'.join(r['matches']) if r['matches'] else '入力ファイルに含まれていない'
-        lines.append(f"- `{r['pattern']}`（図中の文字: {' ／ '.join(r['texts'][:3])}）→ {found}")
-    st.markdown('\n'.join(lines))
+    st.markdown('\n'.join(check.related_drawing_lines(refs)))
     return refs
 
 
@@ -215,10 +159,10 @@ def _render_drawing_section(result, files_405, files_393):
     """「図面の確認」: 入力ファイル図面を種別のタイトル付きの開閉枠で表示する。
     展開接続図を選ぶと、ケーブル番号を1つ選べる（関連する一覧表・線番設定表・製作図・展開接続図を並べて、関連する文字を記号の色で示す）。
     展開接続図の図中の参照 `(-xxx-xx)` は「関連図面」として一覧し、入力ファイルに一致する図面は開閉枠で表示できる。"""
-    options = _drawing_options(files_405, files_393)
+    options = check.drawing_options(files_405, files_393)
     if not options:
         return
-    uploaded_by_stem = {_stem(f.name): f for f in [*files_393, *files_405]}
+    uploaded_by_stem = {check.stem(f.name): f for f in [*files_393, *files_405]}
     with st.expander("図面の確認", expanded=False, key='drawing_section_check', on_change="rerun") as section:
         if not section.open:
             return
@@ -226,32 +170,17 @@ def _render_drawing_section(result, files_405, files_393):
             st.session_state.pop('drawing_select_check', None)
         label = st.selectbox("図面を選択", list(options), key='drawing_select_check', width=sheet_select_width(list(options)))
         uploaded = options[label]
-        stem = _stem(uploaded.name)
-        if not label.endswith(f"（{SET_405}）"):
-            _viewer_section(_section_title(cable_focus.ROLE_FAB, stem), cable_focus.ROLE_FAB, stem, uploaded, cable_focus.NO_CABLE,
-                            default_open=True)
-            return
-        cables = [cable_focus.NO_CABLE, *cable_focus.cables_in(result, stem)]
-        if st.session_state.get('drawing_cable_check') not in cables:
-            st.session_state.pop('drawing_cable_check', None)
-        cable = st.selectbox("ケーブルを選択", cables, key='drawing_cable_check', width=sheet_select_width(cables))
-        refs = _related_drawings(cable_viewer.drawing_texts(uploaded.getvalue()), uploaded_by_stem)
-
-        if cable == cable_focus.NO_CABLE:
-            _viewer_section(_section_title(cable_focus.ROLE_SCHEMATIC, stem), cable_focus.ROLE_SCHEMATIC, stem, uploaded, cable,
-                            default_open=True)
-        else:
-            for sec in cable_focus.focus(result, cable, stem):
-                target = uploaded if sec['drawing'] == stem else uploaded_by_stem.get(sec['drawing'])
-                if target is None:
-                    continue
-                _viewer_section(_section_title(sec['role'], sec['drawing']), sec['role'], sec['drawing'], target, cable,
-                                marks=sec['marks'], shapes=sec['shapes'], default_open=sec['drawing'] == stem and sec['role'] == cable_focus.ROLE_SCHEMATIC)
-        for r in refs:
-            for name in r['matches']:
-                if name != stem:
-                    _viewer_section(f"関連図面 {r['pattern']}　{name}", f"ref{r['pattern']}", name, uploaded_by_stem[name], cable,
-                                    marks=[] if cable != cable_focus.NO_CABLE else None)
+        schematic = check.is_schematic_option(label)
+        cable, refs = check.NO_CABLE, []
+        if schematic:
+            cables = check.cable_choices(result, check.stem(uploaded.name))
+            if st.session_state.get('drawing_cable_check') not in cables:
+                st.session_state.pop('drawing_cable_check', None)
+            cable = st.selectbox("ケーブルを選択", cables, key='drawing_cable_check', width=sheet_select_width(cables))
+            refs = _related_drawings(cable_viewer.drawing_texts(uploaded.getvalue()), uploaded_by_stem)
+        for sec in check.viewer_sections(result, uploaded, uploaded_by_stem, cable, refs, schematic):
+            _viewer_section(sec['title'], sec['role'], sec['drawing'], sec['uploaded'], sec['cable'],
+                            marks=sec['marks'], default_open=sec['default_open'], shapes=sec['shapes'])
 
 
 def _render_check_result(state, files_405, files_393):
@@ -269,41 +198,27 @@ def _render_check_result(state, files_405, files_393):
     if result['unused']:
         st.info(f"ケーブル一覧表・線番設定表・ケーブル製作図ではない図面 {len(result['unused'])} 件：{'、'.join(result['unused'])}")
     st.subheader("チェック結果")
-    st.caption(_summary_caption(result))
+    st.caption(check.summary_caption(result))
     include_details = st.checkbox("照合詳細を含む", value=False, key=INCLUDE_DETAILS_KEY,
                                   help="オンにすると、照合明細・図番パターン照合・展開接続図・ケーブル一覧表・線番設定表・製作図の接続表・Summary・記号の説明のシートも出します"
                                        "（オフは、図面一覧・図面の関係・ケーブル記載図面の3つだけ。プレビューにも Excel にも効きます）。")
     _render_check_preview(result, include_details)
     _render_drawing_section(result, files_405, files_393)
     st.download_button(
-        "分析結果ダウンロード", data=state['xlsx'][include_details], file_name=CHECK_FILENAME,
+        "分析結果ダウンロード", data=state['xlsx'][include_details], file_name=check.EXCEL_FILENAME,
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         type="primary", key='download_check',
     )
-
-
-def _summary_caption(result):
-    """結果の件数の要約（図面・ケーブル番号の比較・一覧表の行ごとの照合）。"""
-    drawings, rows = result['drawings'], result['rows']
-    count = lambda kind: sum(kind in d['kinds'] for d in drawings)  # noqa: E731
-    compare = result['compare']['rows']
-    both = sum(bool(r['drawings_405'] and r['drawings_393']) for r in compare)
-    only_405 = sum(bool(r['drawings_405'] and not r['drawings_393']) for r in compare)
-    return (f"展開接続図 {sum(d['set'] == SET_405 for d in drawings)} 図面・ケーブル図 {sum(d['set'] == SET_393 for d in drawings)} 図面"
-            f"（一覧表 {count(KIND_LIST)}・線番設定表 {count(KIND_WIRE)}・製作図 {count(KIND_FAB)}・"
-            f"照合した展開接続図 {count(KIND_SCHEMATIC)}）／"
-            f"ケーブル番号 {len(compare)} 件（両方 {both}・展開接続図だけ {only_405}・ケーブル図だけ {len(compare) - both - only_405}）／"
-            f"一覧表の行 {len(rows)} 行（不整合 {sum(r['不整合数'] > 0 for r in rows)} 行・要確認 {sum(r['要確認数'] > 0 for r in rows)} 行）")
 
 
 def main():
     _render_header()
     col_405, col_393 = st.columns(2)
     with col_405:
-        files_405 = _render_uploader(SET_405, SET_LABELS[SET_405])
+        files_405 = _render_uploader(check.SET_405, SET_LABELS[check.SET_405])
     with col_393:
-        files_393 = _render_uploader(SET_393, SET_LABELS[SET_393])
-        files_393, same_name = _drop_names_of(files_393, files_405)
+        files_393 = _render_uploader(check.SET_393, SET_LABELS[check.SET_393])
+        files_393, same_name = check.drop_same_names(files_393, files_405)
         for name in same_name:
             st.warning(f"{name} は展開接続図（405）に同じ名前があるため、ケーブル図（393）の側をスキップしました。")
 
@@ -313,7 +228,7 @@ def main():
         st.button("整合性をチェック", type="primary", key='run_check', disabled=True)
         return
 
-    sig = (_signature(files_405), _signature(files_393))
+    sig = (check.signature(files_405), check.signature(files_393))
     state = st.session_state.get(CHECK_RESULT_KEY)
     done = bool(state and state['sig'] == sig)
     # 今の入力の結果が出ているときは、再実行できるが「次の操作」ではないので白（結果を出したら青はダウンロード）

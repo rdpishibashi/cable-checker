@@ -667,6 +667,9 @@ def test_multi_values_are_one_per_line_top_aligned_and_drawing_columns_are_one_d
         for column in ('展開接続図', 'ケーブル一覧表', '線番設定表', 'ケーブル製作図', '参照した図面', '当たった図面', '端末1_ユニット', '端-_領域', '端+_機器'):
             if column in frame.columns:
                 assert not frame[column].astype(str).str.contains('、| \\| ', regex=True).any(), (name, column)
+    for column in ('一覧表の値', '線番設定表の値', '製作図の値', '展開接続図の値'):                     # 区切りだけ（`、、、、`）の値は空にする
+        assert not detail[column].astype(str).str.fullmatch(r'[、,／ |]+').any(), column
+    assert {'線番設定表 *1,*2,*3', '製作図 *1,*2,*3'} <= set(detail['線番設定表の値']) | set(detail['製作図の値'])      # ラベルの後ろに並ぶ値は改行しない
     book = openpyxl.load_workbook(io.BytesIO(build_workbook(result)))
     assert all(c.alignment.vertical == 'top' for ws in book.worksheets for row in ws.iter_rows(min_row=2, max_row=min(ws.max_row, 40)) for c in row)
     ws = book['ケーブル記載図面']

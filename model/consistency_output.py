@@ -9,6 +9,7 @@
 記号の色は他の比較ツールと同じ薄い配色（○＝薄い緑、△＝薄い黄、×＝薄いピンク、？＝薄い青、－＝色なし）。
 """
 import io
+import re
 
 import pandas as pd
 
@@ -105,18 +106,25 @@ def _split_top(text, seps):
     return [x.strip() for x in parts if x.strip()]
 
 
+# ラベルの後ろに値が並ぶ形（`線番設定表 *1,*2,*3`・`製作図 *1,*2`）は、1つのまとまりなので分けない
+_LABELLED = re.compile(r'^(線番設定表|製作図|展開接続図|一覧表) \S')
+
+
 def split_values(text, groups=(GROUP_SEP,), items=ITEM_SEPS):
     """複数データを並べた文字列を、改行でつないだ文字列にする（Excel のセル内改行）。
 
     `groups`（既定は ` | `）があれば、その区切りだけで分ける（組の中の `,` はそのまま）。無ければ `items` で分ける。
-    括弧の中・文字そのもの（図面のタイトルの `／`）は分けない。欠損・空は空文字。すでに改行を含むなら、その改行は残す。"""
+    括弧の中・文字そのもの（図面のタイトルの `／`）・ラベルの後ろに値が並ぶ形（`線番設定表 *1,*2,*3`）は分けない。
+    欠損・空・区切りしか無い値（読み取れなかった項目だけが並ぶ `、、、、`）は空文字。すでに改行を含むなら、その改行は残す。"""
     if text is None or (not isinstance(text, str) and pd.isna(text)):
         return ''
     text = str(text)
+    if _LABELLED.match(text):
+        return text
     parts = _split_top(text, groups) if groups else []
     if len(parts) <= 1 and items:
-        parts = _split_top(text, items) or parts
-    return '\n'.join(parts) if parts else text.strip()
+        parts = _split_top(text, items)                  # 区切りしか無い値は空になる
+    return '\n'.join(parts)
 
 
 def _apply(frame, columns, **kw):

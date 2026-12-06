@@ -16,7 +16,10 @@ from model import drawing_analysis as DA
 from model import patterns as PT
 from model.drawing_kinds import KIND_SCHEMATIC
 from model.cable_list_table import FIELDS
-from model.consistency import ITEM_COLUMNS, NA, NG, OK, UNREAD, WEAK, check_consistency, item_column
+from model.cell_values import item_column
+from model.checks.items import ITEM_COLUMNS
+from model.consistency import check_consistency
+from model.symbols import NA, NG, OK, SEVERITY, SYMBOLS, UNREAD, WEAK
 
 CABLE = 'M65206'
 LIST_NAME, FAB_NAME, WIRE_NAME, SCH_NAME = 'EE6892-365-61C', 'EE3298-534-07D', 'EE3298-634-07E', 'EE6892-610-01B'
@@ -1494,7 +1497,7 @@ def test_run_check_adds_extracts_and_the_cable_comparison_to_the_result(monkeypa
 
 
 def test_symbol_severity_order_is_x_then_unread_then_weak_then_ok_then_na():
-    ordered = sorted(C.SYMBOLS, key=lambda s: C.SEVERITY[s], reverse=True)
+    ordered = sorted(SYMBOLS, key=lambda s: SEVERITY[s], reverse=True)
     assert ordered == [NG, UNREAD, WEAK, OK, NA]
 
 

@@ -5,7 +5,12 @@ consistency はこれらを再定義せず、cell_values のものを使う。
 """
 import pytest
 
-from model import cell_values as cv, consistency
+import ast
+import os
+
+from model import cell_values as cv
+
+MODEL = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'model')
 
 
 def test_values_and_codes_split_multi_values():
@@ -37,9 +42,14 @@ def test_is_color_label_and_side_and_item_column():
 
 
 def test_consistency_uses_the_shared_helpers():
-    """守るもの: consistency は同じ補助を再定義せず、cell_values のものを使う（同一のオブジェクト）。"""
-    assert consistency._values is cv.values and consistency._codes is cv.codes and consistency._squash is cv.squash
-    assert consistency._is_color is cv.is_color and consistency._side is cv.side and consistency.item_column is cv.item_column
+    """守るもの: 照合の本体（consistency・checks/・highlights・drawing_analysis・patterns・consistency_output）は、同じ補助（`squash`・`values` など。`_` 付きの別名も含む）を
+    再定義せず、cell_values のものを使う。（cable_preview の `_squash` は描画側の別の規則〈単語をつなぐ `_` も空白にする〉なので対象外）"""
+    helpers = {'squash', 'nfkc_squash', 'values', 'codes', 'is_color', 'side', 'item_column'}
+    paths = [os.path.join(MODEL, f) for f in ('consistency.py', 'highlights.py', 'drawing_analysis.py', 'patterns.py', 'consistency_output.py')]
+    paths += [os.path.join(MODEL, 'checks', f) for f in os.listdir(os.path.join(MODEL, 'checks')) if f.endswith('.py')]
+    for path in paths:
+        defs = {n.name.lstrip('_') for n in ast.walk(ast.parse(open(path, encoding='utf-8').read())) if isinstance(n, ast.FunctionDef)}
+        assert not (defs & helpers), (path, defs & helpers)
 
 
 def test_underscores_joining_words_become_spaces():

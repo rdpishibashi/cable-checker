@@ -585,7 +585,7 @@ def test_end_names_matching_list_codes_are_green_even_when_the_cell_is_ng_m06021
     （`CNCM11DN` ではなく `CN11DN`。一覧表の書き間違い）、端末1 は `CNCM` / `1.25-M4`（圧着端子の型番）。どちらのセルも × のまま（判定は変えない）だが、
     viewer では一覧表の機器符号と合う名前（`CNCM`・`CNCM11UP`・`CNCM12`）は ○、合わない `CNCM11DN` だけが ×。"""
     row = row_of(result, 'M06021')
-    assert (row['cells']['端末1｜機器符号'], row['cells']['端末2｜機器符号']) == ('×', '×')
+    assert (row['cells']['端末1｜機器符号'], row['cells']['端末2｜機器符号']) == ('△', '×')     # 端末1: 製作図 EE3298-545-28A に `CNCM` があるので、展開接続図の × は △（2026-12-06 ユーザー決定）
     marks = {(m['text'], m['symbol']) for m in row['marks'] if m['drawing'] == 'EE6888-650-01C' and m['item'].endswith('機器符号')}
     assert marks == {('CNCM', '○'), ('CNCM11UP', '○'), ('CNCM12', '○'), ('CNCM11DN', '×')}
 
@@ -654,11 +654,11 @@ def test_cable_drawings_sheet_shows_remarks_defects_and_the_yellow_status_m06004
     """守るもの（ユーザー依頼 2026-12-06）: ケーブル記載図面の備考・4つの不備の欄。不備は照合明細の比較のうち × ・？・△ だけを `項目: 図面の種別 記号 根拠` で載せ、
     ○ の比較（`端末2 ユニット` の線番設定表 ○ など）は載せない。M06004: 線番設定表不備は `W No. 列で特定（EE3805-638-01D）`（△）、ケーブル一覧表不備は ×。
     M65206: ケーブル製作図不備 `芯線 色: 展開接続図 × 合わない: (WH)`。一覧表の行が2つの M39012 は各行の頭に `EE6892-339-51C 行23 `・`行24 `。
-    不備のあるケーブルは 120、不備の欄 169（2026-12-06 の細長い枠の上限 400 で 172 → 169）、最大 1819 文字（Excel の1セルの上限 32767 に収まる）。区分の色: 展開接続図はあるが揃っていない68行は黄（青から変更）。"""
+    不備のあるケーブルは 120、不備の欄 170（2026-12-06 の細長い枠の上限 400 で 172 → 169、一部だけ当たった製作図で M65219 の製作図不備が増えて 170）、最大 1819 文字（Excel の1セルの上限 32767 に収まる）。区分の色: 展開接続図はあるが揃っていない68行は黄（青から変更）。"""
     from model import consistency_output as out
     rows = {r['cable']: r for r in out.cable_drawing_rows(result)}
     defects = out.cable_defects(result)
-    assert len(defects) == 120 and sum(len(v) for v in defects.values()) == 169
+    assert len(defects) == 120 and sum(len(v) for v in defects.values()) == 170
     assert max(len(t) for v in defects.values() for t, _ in v.values()) < 32767
     m6004 = rows['M06004']['defects']
     assert m6004['線番設定表不備'] == ('線番設定表 図面の特定: 線番設定表 △ W No. 列で特定（EE3805-638-01D）', '△')

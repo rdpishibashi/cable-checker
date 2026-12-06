@@ -24,232 +24,25 @@
   fab_conns（製作図の接続の明細）, fab_tables（製作図の表の数＝線で結ばれた左右の表の組の数。図面一覧のケーブル数。`fab_drawing.count_table_groups`）, schematic（展開接続図として読んだ結果。`schematic_reader.analyze_schematic()`）
 """
 import itertools
-import os
 import re
-import tempfile
 import unicodedata
 from collections import Counter
 
-import ezdxf
-
-from . import cable_list_table, fab_drawing, wire_number_table
+from . import highlights, wire_number_table
 from .cable_compare import compare_extracts
-from .cable_extractor import CABLE_BODY, extract_cables
 from .cell_values import SEP, awg_sizes, code_matches_name, codes as _codes, is_color as _is_color, item_column, nfkc_squash as _nfkc_squash  # noqa: F401
 from .cell_values import side as _side, size_key, squash as _squash, values as _values
-from . import highlights
-from .drawing_geometry import load
-from .schematic_reader import analyze_schematic
+from .checks.items import (B_APPROX, B_BY_WNO, B_DEVICE, B_DEVICE_APPROX, B_DIRECTION, B_EMPTY, B_EXCLUDING_SG, B_FAB_SAME_CODE, B_GND,
+                           B_GND_EXCLUDED, B_MATCH, B_MISSING, B_NEAR_PREFIX, B_NEAR_TEXT, B_NEARBY, B_NO_ROW, B_OTHER_UNIT, B_PAREN_MISMATCH,
+                           B_REGION, B_REGION_APPROX, B_UNREAD, DRAIN, ITEM_COLUMNS, item_label)
+from .drawing_analysis import analyze_uploads
+from .drawing_kinds import KIND_REF, KIND_WIRE, SET_393, SET_405
+from .patterns import (cable_wire_rows, fab_pattern_regex, index_by_set, pattern_resolutions, resolve, resolve_all, wire_pattern_regex)
 from .symbols import NA, NG, OK, SEVERITY, SYMBOLS, UNREAD, WEAK  # noqa: F401  (公開名。他のモジュールとテストが consistency から使う)
 from .symbols import worst as _worst
 
-# 判定の記号・重さは symbols.py が正（ここから公開名として使えるようにそのまま import する）
 
-KIND_LIST = 'ケーブル一覧表'
-KIND_WIRE = '線番設定表'
-KIND_FAB = 'ケーブル製作図'
-KIND_SCHEMATIC = '展開接続図'
-KIND_REF = '図中の参照'  # 図番パターン照合シートの「参照元図面種別」（展開接続図の文字が指す。照合には使わない）
-
-SET_405, SET_393 = '405', '393'     # アップロードのセット（展開接続図／ケーブル図）
-
-PHASE_DRAWINGS = 'ケーブル図の読み取り'
-PHASE_EXTRACT = '展開接続図の抽出'
-PHASE_SCHEMATIC = '展開接続図の読み取り'
-
-# 項目（グループ, 項目）。整合性チェックシートの列と、Summary の行になる。列名は `グループ｜項目`
-ITEMS = [
-    ('図面の対応', '一覧表'), ('図面の対応', '製作図'), ('図面の対応', '線番設定表'), ('図面の対応', '展開接続図'),
-    *[(f'端末{i}', x) for i in (1, 2) for x in ('ユニット', 'モジュール', '機器符号', '部品種別')],
-    ('ケーブル', '種類'), ('ケーブル', 'サイズ'), ('ケーブル', '芯数'),
-    ('芯線', '線番'), ('芯線', 'PIN'), ('芯線', '色'),
-]
-
-
-def item_label(column):
-    """整合性チェックの列名（`グループ｜項目`）に対応する、照合明細の「項目」。図面の対応は項目だけ、ほかは `グループ 項目`。"""
-    group, item = column.split('｜')
-    return item if group == '図面の対応' else f'{group} {item}'
-
-
-ITEM_COLUMNS = [item_column(g, i) for g, i in ITEMS]
-
-# 判断根拠に書く決まった語
-B_MATCH = '一致'
-B_APPROX = '近似'
-B_REGION = '領域'
-B_REGION_APPROX = '領域・近似'
-B_DEVICE = '機器'
-B_DEVICE_APPROX = '機器・近似'
-B_NEARBY = '近傍'
-B_EXCLUDING_SG = 'SG/SH を除いて一致'
-B_GND = 'GND を含む'
-B_GND_EXCLUDED = 'GND 線の相手側は対象外'
-B_DIRECTION = '向きが決まらない'
-B_UNREAD = '読めない'
-B_MISSING = '図面に無い'
-B_NO_ROW = '対応する行が無い'
-B_EMPTY = '値が空'
-B_BY_WNO = 'W No. 列で特定'
-B_NEAR_TEXT = '近くに同じ文字'
-B_NEAR_PREFIX = '近くに前方一致の文字'
-B_FAB_SAME_CODE = '製作図に同じ機器符号'
-B_PAREN_MISMATCH = '括弧の中が違う'
-B_OTHER_UNIT = '別のユニットの端子'
-
-# SG・SH（シールド・ドレイン線）の線番
-_DRAIN = {'SG', 'SH'}
-
-
-# ---------------------------------------------------------------- 1. 図面ごとの解析
-
-def _empty_drawing(name, no_text=False, drawing_set=SET_393):
-    return {'drawing_number': name, 'set': drawing_set, 'no_text': no_text, 'kinds': [], 'list_rows': [], 'wire_rows': [],
-            'wire_notes': [], 'fab_wire_numbers': set(), 'fab_notes': [], 'fab_texts': [], 'fab_text': '',
-            'fab_conns': [], 'fab_text_refs': [], 'fab_tables': 0, 'schematic': None}
-
-
-def analyze_drawing(path, name, doc=None):
-    """DXF を1回読み、図面の dict を返す。読めなければ ValueError。
-
-    Args:
-        path: DXF のパス。
-        name: 図番（拡張子なしのファイル名）。
-        doc: 解析済みの ezdxf 文書（省略可。渡されたら `path` を読み直さない。読み取りのみ）。
-    """
-    geo = load(path, doc=doc)
-    if geo.error:
-        raise ValueError(geo.error)
-    if not geo.txts:
-        # 文字が1つも無い図面（DWG→DXF 変換で文字が輪郭線に分解されたもの等）は、表の見出しが無いので
-        # どの読み取りも空になる。輪郭線は数万本の線分になり、製作図の電線の連結（総当たり）が
-        # 止まったように遅くなるので、読み取りを走らせない（2026-11-18、EE3298-637-02E の旧変換版で発生）
-        return _empty_drawing(name, no_text=True)
-    listing = cable_list_table.parse(geo)
-    wire = wire_number_table.parse(geo)
-    fab = fab_drawing.parse(geo)
-
-    wire_rows = []
-    for ti, table in enumerate(wire['tables'], 1):
-        for r in table['rows']:
-            row = {'表': ti, '行': r['_row'], '_lines': r['_lines'], '_refs': r.get('_refs', {}),
-                   '削除された値': '; '.join(f'{k}:{v}' for k, v in r['_deleted'].items())}
-            row.update({k: v for k, v in r.items() if not k.startswith('_')})
-            wire_rows.append(row)
-
-    fab_wire_numbers = set()
-    for t in fab['tables']:
-        for r in t['rows']:
-            for key in ('線番', '線番_2'):
-                fab_wire_numbers.update(int(n) for n in re.findall(r'\*(\d+)', r.get(key, '')))
-
-    kinds = []
-    if listing is not None:
-        kinds.append(KIND_LIST)
-    if wire['tables']:
-        kinds.append(KIND_WIRE)
-    if fab['tables']:
-        kinds.append(KIND_FAB)
-    return {
-        'drawing_number': name,
-        'set': SET_393,
-        'no_text': not geo.txts,
-        'kinds': kinds,
-        'list_rows': listing['rows'] if listing else [],
-        'wire_rows': wire_rows,
-        'wire_notes': [p for p, _ in wire['notes']],
-        'fab_wire_numbers': fab_wire_numbers,
-        'fab_notes': [p for p, _ in fab['notes']],
-        'fab_texts': fab['texts'],
-        'fab_text': _squash(' '.join(t for t, _ in fab['text_refs'])),
-        'fab_text_refs': fab['text_refs'],
-        'fab_conns': fab_drawing.connection_rows(fab),
-        'fab_tables': fab_drawing.count_table_groups(fab),
-        'schematic': None,          # 2段目（analyze_uploads）が展開接続図として読んだときだけ入る
-    }
-
-
-def table_cables(extract, drawing):
-    """ケーブル一覧表・線番設定表の図面の抽出結果を、表の W No. 列（読み取り結果）のケーブル番号に置き換える。
-
-    図面の全文字から拾う `extract_cables()` は、他の欄の参照（接続先の `W No. M06004`）や削除線で消された番号も拾うため。
-    番号は `CABLE_BODY` に完全一致するものだけ（線番設定表の W No. 列には `X03110` のような M・C 以外もある）。備考は文字抽出の結果を引き継ぐ。
-    対象の種類（一覧表・線番設定表）が無い図面は、extract をそのまま返す。"""
-    rows = (drawing['list_rows'] if KIND_LIST in drawing['kinds'] else []) + (drawing['wire_rows'] if KIND_WIRE in drawing['kinds'] else [])
-    if KIND_LIST not in drawing['kinds'] and KIND_WIRE not in drawing['kinds']:
-        return extract
-    body = re.compile(CABLE_BODY)
-    cables = sorted({c for r in rows for c in _values(r.get('ケーブル番号')) if body.fullmatch(c)})
-    remarks = {c['cable']: c['remark'] for c in extract['cables']}
-    return dict(extract, cables=[{'cable': c, 'remark': remarks.get(c, '')} for c in cables])
-
-
-def analyze_uploads(items_405, items_393, progress=None):
-    """アップロードされた2つのセットを解析する。393 は抽出と 393 の読み取り、405 は抽出だけを行い、そのあと一覧表の「接続図パターン」が指す
-    405 の図面だけを展開接続図として読む。
-
-    Args:
-        items_405, items_393: [(元のファイル名, bytes), ...]。呼び出し側でフィルタ・同名除去済みであること。
-        progress: 省略可。`progress(完了数, 全体数, 図番またはファイル名, 段階)` を各ファイルの処理前に呼ぶ（段階は PHASE_*）。
-
-    Returns:
-        (図面の dict のリスト, 抽出結果, エラーのリスト)。抽出結果は {'405': [extract_cables の結果], '393': [...]}（図番順）。
-        393 の一覧表・線番設定表は、ケーブル番号を表の W No. 列から取る（`table_cables`）。
-        エラーは [(ファイル名, メッセージ), ...]。1つのファイルが壊れていても残りは処理を続ける（壊れたファイルは図面にも抽出結果にも入らない）。
-    """
-    drawings, errors = [], []
-    extracts = {SET_405: [], SET_393: []}
-    for i, (name, data) in enumerate(items_393):
-        if progress:
-            progress(i, len(items_393), name, PHASE_DRAWINGS)
-        stem = os.path.splitext(os.path.basename(name))[0]
-        try:
-            def read_393(path, name=name, stem=stem):
-                doc = _read_doc(path)       # 1つのファイルの抽出と読み取りで、DXF の解析は1回
-                extract = extract_cables(path, name, doc=doc)      # 読めないときのエラーは抽出の文言（先に呼ぶ）
-                drawing = analyze_drawing(path, stem, doc=doc)
-                return table_cables(extract, drawing), drawing
-            extract, drawing = _with_temp_file(data, read_393)
-        except Exception as e:  # noqa: BLE001 - 壊れた DXF 1件で全体を止めない
-            errors.append((name, f'{type(e).__name__}: {e}'))
-            continue
-        extracts[SET_393].append(extract)
-        drawings.append(drawing)
-    # 展開接続図として読む 405 の図面は、一覧表の「接続図パターン」が指すもの。ファイル名（図番）だけで決まるので、読む前に決められる
-    stems_405 = [os.path.splitext(os.path.basename(name))[0] for name, _ in items_405]
-    targets = set(schematic_targets(drawings + [_empty_drawing(stem, drawing_set=SET_405) for stem in stems_405]))
-    for i, ((name, data), stem) in enumerate(zip(items_405, stems_405)):
-        if progress:
-            progress(i, len(items_405), name, PHASE_SCHEMATIC if stem in targets else PHASE_EXTRACT)
-
-        def read_one(path, name=name, stem=stem):
-            # 1つのファイルの中で、抽出と展開接続図の読み取りを続けて行う（DXF の解析は1回）
-            doc = _read_doc(path)
-            extract = extract_cables(path, name, doc=doc)
-            if stem not in targets:
-                return extract, None, None
-            try:
-                return extract, analyze_schematic(path, stem, title=extract.get('title', ''), doc=doc), None
-            except Exception as e:  # noqa: BLE001 - 読み取りの失敗は抽出結果を残してエラーにする
-                return extract, None, f'{type(e).__name__}: {e}'
-        try:
-            extract, schematic, schematic_error = _with_temp_file(data, read_one)
-        except Exception as e:  # noqa: BLE001
-            errors.append((name, f'{type(e).__name__}: {e}'))
-            continue
-        extracts[SET_405].append(extract)
-        drawing = _empty_drawing(stem, drawing_set=SET_405)
-        if schematic_error:
-            errors.append((name, schematic_error))
-        elif schematic is not None:
-            drawing['schematic'] = schematic
-            drawing['kinds'].append(KIND_SCHEMATIC)
-            drawing['no_text'] = schematic['no_text']
-        drawings.append(drawing)
-    for results in extracts.values():
-        results.sort(key=lambda r: r['drawing_number'])
-    return drawings, extracts, errors
-
+# ---------------------------------------------------------------- 解析 → 照合 → 比較
 
 def run_check(items_405, items_393, progress=None):
     """解析（`analyze_uploads`）→ 照合（`check_consistency`）→ ケーブル番号の比較（`compare_extracts`）をまとめて行う。
@@ -262,77 +55,6 @@ def run_check(items_405, items_393, progress=None):
     result['extracts'] = extracts
     result['compare'] = compare_extracts(extracts[SET_405], extracts[SET_393])
     return result, errors
-
-
-def _read_doc(path):
-    """DXF を1回読んで ezdxf 文書を返す（各処理へ `doc=` で渡し、同じファイルを何度も解析しない。読み取りのみで使う）。
-
-    読めないときは None（各処理が `doc=None` で `path` を自分で読み直し、従来どおりの文言で失敗する）。
-    """
-    try:
-        return ezdxf.readfile(path)
-    except Exception:  # noqa: BLE001 - 失敗の扱い（エラー文言）は各処理に任せる
-        return None
-
-
-def _with_temp_file(data, func):
-    """データを一時ファイルに書き、`func(path)` を呼ぶ。"""
-    with tempfile.TemporaryDirectory() as tmp:
-        path = os.path.join(tmp, 'input.dxf')
-        with open(path, 'wb') as f:
-            f.write(data)
-        return func(path)
-
-
-# ---------------------------------------------------------------- 照合の補助（パターンの解決など）
-
-def fab_pattern_regex(pattern):
-    """一覧表の製作図パターン（`*` は任意の1文字）。末尾に改訂記号（英字1字）があってもよい。"""
-    body = ''.join('[0-9A-Z]' if c == '*' else re.escape(c) for c in pattern.upper())
-    return re.compile(f'^{body}[A-Z]?$')
-
-
-def wire_pattern_regex(pattern):
-    """製作図の注記の線番設定表パターン（`-634-07`）。頭の `<英字2><数字4>` は任意、末尾の改訂記号も任意。"""
-    return re.compile(r'^[A-Z]{2}\d{4}' + re.escape(pattern.upper()) + '[A-Z]?$')
-
-
-def _index(drawings, drawing_set):
-    """セットごとの {図番: 図面の dict}。パターンの解決はセットの中で行う（製作図・線番設定表は 393、展開接続図は 405）。"""
-    return {d['drawing_number']: d for d in drawings if d['set'] == drawing_set}
-
-
-def _resolve(regex, by_name):
-    return [d for name, d in by_name.items() if regex.match(name.upper())]
-
-
-def _resolve_all(patterns, make_regex, by_name):
-    """パターンごとに図面を探す。Returns: (図面のリスト, 不合格の内容 または None)。"""
-    found, problems = [], []
-    for p in patterns:
-        hits = _resolve(make_regex(p), by_name)
-        if len(hits) != 1:
-            names = '、'.join(d['drawing_number'] for d in hits)
-            problems.append(f'{p}: {len(hits)}件' + (f'（{names}）' if hits else ''))
-            continue
-        if hits[0]['no_text']:
-            problems.append(f'{p}: {hits[0]["drawing_number"]} に文字が無い（読み取れない図面）')
-            continue
-        found.append(hits[0])
-    return found, ('、'.join(problems) if problems else None)
-
-
-def _cable_wire_rows(cable, wire_drawings):
-    return [(d, r) for d in wire_drawings for r in d['wire_rows'] if cable in _values(r.get('ケーブル番号'))]
-
-
-# ---------------------------------------------------------------- 展開接続図の読み取り（2段目）
-
-def schematic_targets(drawings):
-    """一覧表の「接続図パターン」が指す展開接続図（405 のセット）の図番（昇順）。この図面だけを展開接続図として読む。"""
-    by_name = _index(drawings, SET_405)
-    patterns = {p for d in drawings for r in d['list_rows'] for p in _values(r.get('接続図パターン'))}
-    return sorted({d['drawing_number'] for p in patterns for d in _resolve(fab_pattern_regex(p), by_name)})
 
 
 # ---------------------------------------------------------------- 照合の部品
@@ -445,25 +167,25 @@ def _chain(row, by_name):
     ch = {'fab_patterns': fab_patterns, 'fabs': [], 'fab_problem': None, 'notes': [], 'wires': [], 'wire_problem': None, 'wire_by_wno': False}
     ch['fab_symbols'] = {}
     if fab_patterns:
-        ch['fabs'], ch['fab_problem'] = _resolve_all(fab_patterns, fab_pattern_regex, by_name)
+        ch['fabs'], ch['fab_problem'] = resolve_all(fab_patterns, fab_pattern_regex, by_name)
         # パターンごとの結果（viewer の一覧表の製作図パターンを値ごとに色分けする）。ちょうど1件で文字のある図面に当たれば ○、それ以外は ×
         for p in fab_patterns:
-            hits = _resolve(fab_pattern_regex(p), by_name)
+            hits = resolve(fab_pattern_regex(p), by_name)
             ch['fab_symbols'][_nfkc_squash(p)] = OK if len(hits) == 1 and not hits[0]['no_text'] else NG
     # 一部のパターンが外れても、ちょうど1件に当たった図面は照合に使う（M65219: `EE****-525-10 | EE6882-525-01`）。製作図のセルは、外れたパターンがあれば × のまま
     ch['fab_ok'] = bool(ch['fabs'])
     if ch['fab_ok']:
         ch['notes'] = [p for d in ch['fabs'] for p in d['fab_notes']]
     if ch['notes']:
-        ch['wires'], ch['wire_problem'] = _resolve_all(ch['notes'], wire_pattern_regex, by_name)
+        ch['wires'], ch['wire_problem'] = resolve_all(ch['notes'], wire_pattern_regex, by_name)
     ch['wire_ok'] = bool(ch['notes']) and ch['wire_problem'] is None
-    ch['mine'] = _cable_wire_rows(cable, ch['wires']) if ch['wire_ok'] else []
+    ch['mine'] = cable_wire_rows(cable, ch['wires']) if ch['wire_ok'] else []
     if ch['fab_ok'] and not ch['notes']:
         # 製作図の注記に線番設定表が無いときは、W No. 列にこのケーブルの行がある線番設定表（393 のセット。図番順）を使う
         cands = [d for _name, d in sorted(by_name.items())
-                 if KIND_WIRE in d['kinds'] and not d['no_text'] and _cable_wire_rows(cable, [d])]
+                 if KIND_WIRE in d['kinds'] and not d['no_text'] and cable_wire_rows(cable, [d])]
         if cands:
-            ch.update(wires=cands, wire_ok=True, wire_by_wno=True, mine=_cable_wire_rows(cable, cands))
+            ch.update(wires=cands, wire_ok=True, wire_by_wno=True, mine=cable_wire_rows(cable, cands))
     return ch
 
 
@@ -513,7 +235,7 @@ def _wire_where(sel):
 
 def _schematic_names(ctx, patterns):
     """接続図パターンが指す展開接続図（405 のセット。`schematic_targets()` と同じ）。"""
-    return sorted({d['drawing_number'] for p in patterns for d in _resolve(fab_pattern_regex(p), ctx.by_name_405)})
+    return sorted({d['drawing_number'] for p in patterns for d in resolve(fab_pattern_regex(p), ctx.by_name_405)})
 
 
 def _side_names(occ, side):
@@ -885,7 +607,7 @@ def _count_cells(row, ch, sel, mine, fab_conns, pick, multi):
             marks = []
             for x in sel:
                 vals = [v for k, v in x['row'].items() if re.fullmatch(r'線番\d+', k) and v]
-                n_excl = sum(_squash(v) not in _DRAIN for v in vals)
+                n_excl = sum(_squash(v) not in DRAIN for v in vals)
                 marks.append(judge(len(vals), n_excl) + (_wire_where(x),))
             best = _best(marks, key=lambda mk: SEVERITY[mk[0]])
             cell.add('線番設定表', best[0], f'{best[1]}（{best[2]}）')
@@ -893,7 +615,7 @@ def _count_cells(row, ch, sel, mine, fab_conns, pick, multi):
     if fab_conns:
         n = len(fab_conns)
         # `*n` は線番設定表の行の値に置き換えてから SG/SH を判定する（行ごとに試し、最もよいものを採る）
-        options = [judge(n, sum(_squash(_conn_info(d, c, wr)['number']) not in _DRAIN for d, c in fab_conns))
+        options = [judge(n, sum(_squash(_conn_info(d, c, wr)['number']) not in DRAIN for d, c in fab_conns))
                    for wr in ([x['row'] for x in sel] or [None])]
         sym, basis = _best(options, key=lambda o: SEVERITY[o[0]])
         cell.add('製作図', sym, basis).value('製作図', f'{n}本').source(*(d['drawing_number'] for d in ch['fabs']))
@@ -906,7 +628,7 @@ def _count_cells(row, ch, sel, mine, fab_conns, pick, multi):
             labels = {_squash(x) for x in w['labels'][:2]}
             pins = {_squash((w['ends'].get(s) or {}).get('pin') or '') for s in '-+'}
             both = all(w['ends'].get(s) and w['ends'][s]['kind'] for s in '-+')
-            return bool((labels | pins) & _DRAIN) or not both
+            return bool((labels | pins) & DRAIN) or not both
 
         sym, basis = judge(n, sum(not drained(w) for w in wires))
         cell.add('展開接続図', sym, basis).value('展開接続図', f'{n}本').source(pick['drawing']['drawing_number'])
@@ -978,7 +700,7 @@ def _wire_matrix(fab_conns, wire_row, pick, multi):
     pin_keys = {_squash(x) for w in wires for x in w['pins'].values() if x}
     used, assign = set(), {}
     for j, c in enumerate(conns):
-        if not c['choices'] or not comparable or all(v in _DRAIN for v in c['vals']):
+        if not c['choices'] or not comparable or all(v in DRAIN for v in c['vals']):
             continue
         for wi, w in enumerate(wires):
             if wi not in used and any(not (fp - w['pool']) for fp in c['choices']):
@@ -991,7 +713,7 @@ def _wire_matrix(fab_conns, wire_row, pick, multi):
     if comparable:
         for j, c in enumerate(conns):
             key = _squash(c['number'])
-            if j in assign or any(c['pins']) or not key or key in _DRAIN:
+            if j in assign or any(c['pins']) or not key or key in DRAIN:
                 continue
             for wi, w in enumerate(wires):
                 if wi not in used and key in {_squash(x) for x in w['labels'][:2] if not _is_color(x)}:
@@ -1002,7 +724,7 @@ def _wire_matrix(fab_conns, wire_row, pick, multi):
     # ピンの組が完全には合わない接続（`GND`-`D` と 4-D など）は、当たり（ピンの一致）が最も大きい芯線に割り当てる（芯線の図形・ピンの文字を、この接続の判定で塗るため）
     if comparable:
         for j, c in enumerate(conns):
-            if j in assign or not c['vals'] or all(v in _DRAIN for v in c['vals']):
+            if j in assign or not c['vals'] or all(v in DRAIN for v in c['vals']):
                 continue
             scored = [(max(sum(min(n, w['pool'][v]) for v, n in fp.items()) for fp in c['choices']), wi)
                       for wi, w in enumerate(wires) if wi not in used]
@@ -1013,7 +735,7 @@ def _wire_matrix(fab_conns, wire_row, pick, multi):
                 loose.add(j)
     for j, c in enumerate(conns):
         has_pins = any(c['pins'])
-        pair = bool(c['vals']) and not all(v in _DRAIN for v in c['vals'])      # 左右の値の組を芯線の両端のピンと比べる（SG/SH だけの組は比べない）
+        pair = bool(c['vals']) and not all(v in DRAIN for v in c['vals'])      # 左右の値の組を芯線の両端のピンと比べる（SG/SH だけの組は比べない）
         # PIN
         if not pair or not comparable:
             pin = NA
@@ -1022,10 +744,10 @@ def _wire_matrix(fab_conns, wire_row, pick, multi):
         elif j in assign and j not in loose:
             pin = OK
         else:
-            pin = WEAK if _squash(c['number']) in _DRAIN or _squash(c['raw']) in _DRAIN else NG
+            pin = WEAK if _squash(c['number']) in DRAIN or _squash(c['raw']) in DRAIN else NG
         # 線番（製作図 ↔ 405）
         key = _squash(c['number'])
-        is_shield = bool(shield) and key in _DRAIN
+        is_shield = bool(shield) and key in DRAIN
         if is_shield:
             num = OK                                       # SG/SH は、展開接続図にシールドが描かれていれば一致
         elif not key or not comparable:
@@ -1035,7 +757,7 @@ def _wire_matrix(fab_conns, wire_row, pick, multi):
         elif not labels405['number']:
             num = NA
         else:
-            num = NA if key in _DRAIN else NG       # SG/SH（シールド）は 405 に線番のラベルが無いので比べない
+            num = NA if key in DRAIN else NG       # SG/SH（シールド）は 405 に線番のラベルが無いので比べない
         # 色
         if not c['colors'] or not comparable or not labels405['color']:
             color = NA
@@ -1165,8 +887,8 @@ def _assign_occurrences(ctx):
 class _Ctx:
     def __init__(self, drawings):
         self.drawings = drawings
-        self.by_name_393 = _index(drawings, SET_393)
-        self.by_name_405 = _index(drawings, SET_405)
+        self.by_name_393 = index_by_set(drawings, SET_393)
+        self.by_name_405 = index_by_set(drawings, SET_405)
         self.schematics_read = any(d.get('schematic') is not None for d in drawings)
         self.unit_keys = _all_unit_keys(drawings)
         self.cable_rows = {}            # ケーブル番号 → 一覧表の行（同じケーブル番号が複数行あるとき、別のケーブルとして行ごとに照合する）
@@ -1279,7 +1001,7 @@ def _belongs_to_other_occurrence(ctx, row, pick, conn):
     1枚の製作図に同じケーブル番号の2つの区間（一覧表の2行）が描かれるとき、別の区間の接続は、この行の PIN・線番の比較から外す。
     当たりは `_conn_score`（ピンの一致＞線番のラベルの一致）。"""
     vals = _conn_vals(conn)
-    if not vals or all(v in _DRAIN for v in vals):
+    if not vals or all(v in DRAIN for v in vals):
         return False
     others = [ctx.assignment[id(x)] for x in ctx.cable_rows.get(row['ケーブル番号'], []) if x is not row and id(x) in ctx.assignment]
     if not others:
@@ -1537,60 +1259,7 @@ def check_consistency(drawings):
     return {'rows': rows, 'details': details, 'wires': wires, 'drawings': drawings, 'unused': unused}
 
 
-# ---------------------------------------------------------------- 3. 判定の根拠（明細）
-
-def pattern_resolutions(drawings):
-    """図面パターンの解決結果。どのパターンが、どの図面に、何件当たったか（照合 1・3・5 の根拠）。
-
-    Returns: [{'図面種別', '参照元図面種別', 'パターン', '参照元の図番', '当たった図面', '件数', '備考'}, ...]
-        図面種別: パターンが指す図面の種類（製作図・線番設定表・展開接続図）。
-        参照元図面種別: パターンの書かれている場所（一覧表／製作図の注記／線番設定表の注記／図中の参照）。
-        一覧表＝ケーブル一覧表の製作図パターン・接続図パターン、図中の参照＝展開接続図の `to … (-405-08)` のような文字（備考に参照元の文字。照合には使わない）。
-    """
-    by_393, by_405 = _index(drawings, SET_393), _index(drawings, SET_405)
-    out, seen = [], set()
-
-    def add(kind, source_kind, pattern, make_regex, source, by_name, remark=''):
-        hits = _resolve(make_regex(pattern), by_name)
-        key = (kind, source_kind, pattern, source)
-        if key in seen:
-            return
-        seen.add(key)
-        note = ' ／ '.join(x for x in (remark, '文字が無い図面' if any(h['no_text'] for h in hits) else '') if x)
-        out.append({'図面種別': kind, '参照元図面種別': source_kind, 'パターン': pattern, '参照元の図番': source,
-                    '当たった図面': '、'.join(h['drawing_number'] for h in hits), '件数': len(hits), '備考': note})
-    for d in sorted(drawings, key=lambda d: d['drawing_number']):
-        src = d['drawing_number']
-        for r in d['list_rows']:
-            for p in _values(r.get('製作図パターン')):
-                add('製作図', '一覧表', p, fab_pattern_regex, src, by_393)
-            for p in _values(r.get('接続図パターン')):
-                add('展開接続図', '一覧表', p, fab_pattern_regex, src, by_405)
-        for p in d['fab_notes']:
-            add('線番設定表', '製作図の注記', p, wire_pattern_regex, src, by_393)
-        for p in d['wire_notes']:
-            add('製作図', '線番設定表の注記', p, fab_pattern_regex, src, by_393)
-        refs = {}
-        for ref in (d.get('schematic') or {}).get('refs', []):
-            refs.setdefault(ref['pattern'], []).append(ref['text'])
-        for p, texts in refs.items():
-            add('展開接続図', KIND_REF, p, wire_pattern_regex, src, by_405, remark=' ／ '.join(texts))
-    return out
-
-
-def fab_drawings_by_cable(drawings):
-    """ケーブル番号 → そのケーブルの製作図の図番（一覧表の行の製作図パターンが当たった 393 の図面。0件・複数件もそのまま）。
-
-    製作図にはケーブル番号が書かれていないので、一覧表のパターン経由でだけ分かる。"""
-    by_393 = _index(drawings, SET_393)
-    out = {}
-    for d in drawings:
-        for row in d['list_rows']:
-            for p in _values(row.get('製作図パターン')):
-                for hit in _resolve(fab_pattern_regex(p), by_393):
-                    out.setdefault(row['ケーブル番号'], set()).add(hit['drawing_number'])
-    return {cable: sorted(names) for cable, names in out.items()}
-
+# ---------------------------------------------------------------- 図面の関係
 
 def drawing_relations(drawings):
     """展開接続図（405。図番順）ごとの、関連する一覧表・線番設定表・製作図の図番。

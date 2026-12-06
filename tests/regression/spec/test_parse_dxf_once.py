@@ -18,7 +18,7 @@ import importlib
 import ezdxf
 import pytest
 
-from model import cable_extractor, consistency as C, drawing_geometry, schematic_reader
+from model import cable_extractor, drawing_analysis as DA, drawing_geometry, schematic_reader
 from tests.unit.test_app import both_sets, schematic_bytes
 
 import pathlib
@@ -47,7 +47,7 @@ def _both_sets():
 def test_analyze_uploads_parses_each_file_once(readfile_calls):
     """守るもの: 1つのファイルは、抽出・393 の読み取り・展開接続図の読み取り・領域検出（共有）の全部をあわせて1回だけ解析する。"""
     items_405, items_393 = _both_sets()
-    drawings, _extracts, errors = C.analyze_uploads(items_405, items_393)
+    drawings, _extracts, errors = DA.analyze_uploads(items_405, items_393)
     assert errors == []
     assert any(d['schematic'] for d in drawings)           # 展開接続図の読み取り・領域検出まで通っている
     assert len(readfile_calls) == len(items_405) + len(items_393) and len(set(readfile_calls)) == len(readfile_calls)
@@ -57,7 +57,7 @@ def test_broken_files_fail_with_the_original_message_and_the_rest_continues():
     """守るもの: 読めないファイルは例外にならず `errors` に入る（`doc=None` で各処理が読み直して、従来の文言で失敗する）。残りは処理を続ける。"""
     items_405, items_393 = _both_sets()
     bad = b'not a dxf file\n'
-    drawings, extracts, errors = C.analyze_uploads(
+    drawings, extracts, errors = DA.analyze_uploads(
         items_405 + [('EE6000-405-01A.dxf', bad)], items_393 + [('EE6000-393-01A.dxf', bad)])
     assert [name for name, _ in errors] == ['EE6000-393-01A.dxf', 'EE6000-405-01A.dxf']
     for _name, message in errors:
@@ -75,7 +75,7 @@ def test_a_passed_doc_is_never_reparsed_and_gives_the_same_result(tmp_path, read
         drawing_geometry.load(str(path), doc=doc).error,
         schematic_reader.load(str(path), doc=doc)[1] is doc,
         cable_extractor.extract_cables(str(path), path.name, doc=doc),
-        C.analyze_drawing(str(path), 'EE1234-405-01A', doc=doc),
+        DA.analyze_drawing(str(path), 'EE1234-405-01A', doc=doc),
         schematic_reader.analyze_schematic(str(path), 'EE1234-405-01A', doc=doc),
     )
     assert readfile_calls == []
@@ -83,7 +83,7 @@ def test_a_passed_doc_is_never_reparsed_and_gives_the_same_result(tmp_path, read
         drawing_geometry.load(str(path)).error,
         True,
         cable_extractor.extract_cables(str(path), path.name),
-        C.analyze_drawing(str(path), 'EE1234-405-01A'),
+        DA.analyze_drawing(str(path), 'EE1234-405-01A'),
         schematic_reader.analyze_schematic(str(path), 'EE1234-405-01A'),
     )
     assert with_doc == without_doc

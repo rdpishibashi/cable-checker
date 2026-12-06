@@ -1,23 +1,25 @@
 """「記号の説明」シートの内容（記号の意味・色、項目ごとの判定条件、判断根拠の語）。streamlit 非依存。
 
-正は `docs/CONSISTENCY_CHECK.md`「照合の記号」と `consistency.ITEMS`・`B_*`。項目や根拠の語を足したら、ここにも足す
+正は `docs/CONSISTENCY_CHECK.md`「照合の記号」と `checks/items.py` の `ITEMS`・`B_*`。項目や根拠の語を足したら、ここにも足す
 （`tests/unit/test_consistency_output.py` が、全項目・全根拠語が載っていることを確かめる）。
 """
-from . import consistency as C
-from .symbols import EXCEL_COLOR_NAMES, SYMBOLS, VIEWER_COLOR_NAMES
+from .checks.items import (B_APPROX, B_BY_WNO, B_DEVICE, B_DEVICE_APPROX, B_DIRECTION, B_EMPTY, B_EXCLUDING_SG, B_FAB_SAME_CODE,
+                           B_GND, B_GND_EXCLUDED, B_MATCH, B_MISSING, B_NEARBY, B_NEAR_PREFIX, B_NEAR_TEXT, B_NO_ROW,
+                           B_OTHER_UNIT, B_PAREN_MISMATCH, B_REGION, B_REGION_APPROX, B_UNREAD, ITEM_COLUMNS)
+from .symbols import EXCEL_COLOR_NAMES, NA, NG, OK, SYMBOLS, UNREAD, VIEWER_COLOR_NAMES, WEAK
 
 # 記号: (意味, Excel のセル色, viewer の文字色)
 _MEANINGS = {
-    C.OK: '一致。',
-    C.WEAK: '一致だが根拠が弱い（近似・近傍・機器の配線・SG/SH を除けば一致）。',
-    C.NG: '不整合（図面どうしで合わない）。',
-    C.UNREAD: '読めない（図面で確認が必要。端のラベルが取れない等）。',
-    C.NA: '対象外・対象なし（一覧表の値が空、根拠となる図面が無い等）。セルの記号は、その項目の比較のうち最も重いもの（× ＞ ？ ＞ △ ＞ ○ ＞ －）。',
+    OK: '一致。',
+    WEAK: '一致だが根拠が弱い（近似・近傍・機器の配線・SG/SH を除けば一致）。',
+    NG: '不整合（図面どうしで合わない）。',
+    UNREAD: '読めない（図面で確認が必要。端のラベルが取れない等）。',
+    NA: '対象外・対象なし（一覧表の値が空、根拠となる図面が無い等）。セルの記号は、その項目の比較のうち最も重いもの（× ＞ ？ ＞ △ ＞ ○ ＞ －）。',
 }
 SYMBOL_ROWS = [(sym, _MEANINGS[sym], EXCEL_COLOR_NAMES[sym], VIEWER_COLOR_NAMES[sym]) for sym in SYMBOLS]
 
 # 項目ごとの判定（記号 → 条件）。キーは `consistency.item_column()` の列名
-_O, _W, _N, _U, _A = C.OK, C.WEAK, C.NG, C.UNREAD, C.NA
+_O, _W, _N, _U, _A = OK, WEAK, NG, UNREAD, NA
 ITEM_RULES = {
     '図面の対応｜一覧表': {_O: '一覧表の行がある。', _N: '一覧表に無く、線番設定表・展開接続図にだけあるケーブル。'},
     '図面の対応｜製作図': {_O: '製作図パターンが図面ちょうど1件に当たる。', _N: 'パターンが0件・2件以上に当たる、または文字が無い図面。一部のパターンだけが外れても、ちょうど1件に当たった図面は照合に使う（viewer は製作図パターンの値ごとに、当たったものを緑・外れたものを赤にする）。', _A: 'パターンが空。'},
@@ -57,27 +59,27 @@ ITEM_RULES = {
 
 # 判断根拠の語（`consistency.B_*`）の意味
 BASIS_MEANING = {
-    C.B_MATCH: '完全に一致。',
-    C.B_APPROX: '前方一致（近似）。',
-    C.B_REGION: '展開接続図で、端末を含む領域の名称候補が一致。',
-    C.B_REGION_APPROX: '展開接続図で、領域の名称候補と前方一致。',
-    C.B_DEVICE: '展開接続図で、コネクタの先の配線をたどった機器の箱の文字が一致。',
-    C.B_DEVICE_APPROX: '機器の箱の文字と前方一致。',
-    C.B_NEARBY: '機器符号のラベルから 50 以内にある、一覧表に出るユニット名のラベルのうち最も近いものが一致（最終判断）。',
-    C.B_EXCLUDING_SG: 'SG・SH（シールド・ドレイン線）を除くと一致。',
-    C.B_GND: '機器符号に `GND` を含み、名前にも `GND` がある。',
-    C.B_GND_EXCLUDED: 'GND 線の相手側は対象外。',
-    C.B_DIRECTION: '一覧表の端末1/2 と展開接続図の端（-/+）の向きが決まらない。',
-    C.B_UNREAD: '図面から読み取れない。',
-    C.B_MISSING: '図面にこのケーブルの出現が無い。',
-    C.B_NO_ROW: '線番設定表に、この一覧表の行の端末に対応する行が無い。',
-    C.B_EMPTY: '一覧表の値が空で、比べない。',
-    C.B_NEAR_TEXT: '端末が読めないとき、展開接続図のそのケーブルのケーブル記号（照合に使わない出現も）の中心から半径 100 以内に、一覧表の値と同じ文字（GND を含む値は除く）がある。判定は △（一致だが根拠が弱い）。ユニットが × のときも、`接続先` または `接続先＋Module No.` と括弧を除いて一致する文字があれば、その × を △ にする（括弧の中は元の根拠。括弧の語が食い違う文字・線番設定表の × は除く）。viewer ではその文字を黄で示す。',
-    C.B_PAREN_MISMATCH: '一覧表のユニット名と図面の名前の両方に括弧の語があり、共通の語が無い（SLAVE と MASTER など）。別のユニットなので ×。',
-    C.B_OTHER_UNIT: 'ユニットが別（括弧の語が食い違う）なので、その端の端子（機器符号）も採らない。viewer では端の名前・ピン・端末の図形を強調しない。',
-    C.B_NEAR_PREFIX: '端末が読めないとき（ユニット・モジュールが ？）、展開接続図のそのケーブルのケーブル記号の中心から半径 100 以内に、一覧表の `接続先＋Module No.` に前方一致する文字（括弧の補足を除いて比べる。括弧の語が食い違う文字は除く）がある。判定は △。viewer ではその文字を黄で示す。',
-    C.B_FAB_SAME_CODE: '製作図に一覧表の機器符号と同じ文字があるので、展開接続図の × を △（一致だが根拠が弱い）にした（別のユニットの端子の × は除く）。括弧の中は元の根拠。',
-    C.B_BY_WNO: '製作図の注記に線番設定表が無いので、W No. 列にこのケーブルの行がある線番設定表（ケーブル図のセット）を使った。表の注記の製作図は比べない。',
+    B_MATCH: '完全に一致。',
+    B_APPROX: '前方一致（近似）。',
+    B_REGION: '展開接続図で、端末を含む領域の名称候補が一致。',
+    B_REGION_APPROX: '展開接続図で、領域の名称候補と前方一致。',
+    B_DEVICE: '展開接続図で、コネクタの先の配線をたどった機器の箱の文字が一致。',
+    B_DEVICE_APPROX: '機器の箱の文字と前方一致。',
+    B_NEARBY: '機器符号のラベルから 50 以内にある、一覧表に出るユニット名のラベルのうち最も近いものが一致（最終判断）。',
+    B_EXCLUDING_SG: 'SG・SH（シールド・ドレイン線）を除くと一致。',
+    B_GND: '機器符号に `GND` を含み、名前にも `GND` がある。',
+    B_GND_EXCLUDED: 'GND 線の相手側は対象外。',
+    B_DIRECTION: '一覧表の端末1/2 と展開接続図の端（-/+）の向きが決まらない。',
+    B_UNREAD: '図面から読み取れない。',
+    B_MISSING: '図面にこのケーブルの出現が無い。',
+    B_NO_ROW: '線番設定表に、この一覧表の行の端末に対応する行が無い。',
+    B_EMPTY: '一覧表の値が空で、比べない。',
+    B_NEAR_TEXT: '端末が読めないとき、展開接続図のそのケーブルのケーブル記号（照合に使わない出現も）の中心から半径 100 以内に、一覧表の値と同じ文字（GND を含む値は除く）がある。判定は △（一致だが根拠が弱い）。ユニットが × のときも、`接続先` または `接続先＋Module No.` と括弧を除いて一致する文字があれば、その × を △ にする（括弧の中は元の根拠。括弧の語が食い違う文字・線番設定表の × は除く）。viewer ではその文字を黄で示す。',
+    B_PAREN_MISMATCH: '一覧表のユニット名と図面の名前の両方に括弧の語があり、共通の語が無い（SLAVE と MASTER など）。別のユニットなので ×。',
+    B_OTHER_UNIT: 'ユニットが別（括弧の語が食い違う）なので、その端の端子（機器符号）も採らない。viewer では端の名前・ピン・端末の図形を強調しない。',
+    B_NEAR_PREFIX: '端末が読めないとき（ユニット・モジュールが ？）、展開接続図のそのケーブルのケーブル記号の中心から半径 100 以内に、一覧表の `接続先＋Module No.` に前方一致する文字（括弧の補足を除いて比べる。括弧の語が食い違う文字は除く）がある。判定は △。viewer ではその文字を黄で示す。',
+    B_FAB_SAME_CODE: '製作図に一覧表の機器符号と同じ文字があるので、展開接続図の × を △（一致だが根拠が弱い）にした（別のユニットの端子の × は除く）。括弧の中は元の根拠。',
+    B_BY_WNO: '製作図の注記に線番設定表が無いので、W No. 列にこのケーブルの行がある線番設定表（ケーブル図のセット）を使った。表の注記の製作図は比べない。',
 }
 BASIS_ORDER = list(BASIS_MEANING)
 
@@ -87,8 +89,8 @@ COLUMNS = ['区分', '項目', '記号・語', '意味・条件', 'Excel のセ�
 def legend_rows():
     """「記号の説明」シートの行（COLUMNS の順）。"""
     rows = [['記号', '記号', sym, meaning, excel, viewer] for sym, meaning, excel, viewer in SYMBOL_ROWS]
-    for column in C.ITEM_COLUMNS:
-        for sym in C.SYMBOLS:
+    for column in ITEM_COLUMNS:
+        for sym in SYMBOLS:
             if sym in ITEM_RULES[column]:
                 rows.append(['項目の判定', column, sym, ITEM_RULES[column][sym], '', ''])
     rows += [['判断根拠の語', '照合明細の「判断根拠」', word, BASIS_MEANING[word], '', ''] for word in BASIS_ORDER]

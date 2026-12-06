@@ -451,7 +451,7 @@ def test_reading_does_not_share_struck_flags_between_readers(tmp_path):
 def test_drawing_without_text_skips_all_readers(tmp_path, monkeypatch):
     """守るもの: 文字が1つも無い図面は読み取りを走らせない（輪郭線に分解された文字は数万本の線分になり、
     製作図の電線の連結が止まったように遅くなる。2026-11-18、EE3298-637-02E の旧変換版）。"""
-    from model import consistency
+    from model import consistency, drawing_analysis
 
     def boom(_geo):
         raise AssertionError('読み取りは呼ばれないはず')
@@ -462,7 +462,7 @@ def test_drawing_without_text_skips_all_readers(tmp_path, monkeypatch):
     line(msp, (0, 0), (10, 0))
     path = tmp_path / 'outline.dxf'
     doc.saveas(str(path))
-    d = consistency.analyze_drawing(str(path), 'EE0001-001-01A')
+    d = drawing_analysis.analyze_drawing(str(path), 'EE0001-001-01A')
     assert d['no_text'] and d['kinds'] == []
     assert consistency.check_consistency([d])['rows'] == []
 

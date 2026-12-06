@@ -11,7 +11,8 @@
 from typing import Dict, List, Optional
 
 from .symbols import OK, RELATED, rank
-from .consistency import SET_405, wire_pattern_regex
+from .drawing_kinds import SET_405
+from .patterns import wire_pattern_regex
 from .schematic_reader import find_references
 
 ROLE_SCHEMATIC = '展開接続図'

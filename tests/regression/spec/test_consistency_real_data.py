@@ -28,7 +28,9 @@ import pandas as pd
 import pytest
 
 from model import consistency
-from model.consistency import ITEM_COLUMNS, SYMBOLS, analyze_drawing, pattern_resolutions, run_check
+from model.consistency import ITEM_COLUMNS, SYMBOLS, run_check
+from model.drawing_analysis import analyze_drawing
+from model.patterns import pattern_resolutions
 from model.consistency_output import build_workbook, preview_sheets, sheet_colors
 from model.legend import legend_rows
 

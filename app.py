@@ -11,7 +11,8 @@ import streamlit as st
 
 from model import cable_focus
 from model.cable_extractor import dedupe_by_name, is_dwg_filename, is_target_filename
-from model.consistency import KIND_FAB, KIND_LIST, KIND_SCHEMATIC, KIND_WIRE, SET_393, SET_405, run_check
+from model.consistency import run_check
+from model.drawing_kinds import KIND_FAB, KIND_LIST, KIND_SCHEMATIC, KIND_WIRE, SET_393, SET_405
 from model.consistency_output import EXCEL_FILENAME as CHECK_FILENAME
 from model.consistency_output import build_workbook as build_check_workbook
 from model.consistency_output import CABLE_DRAWINGS_COLOR_NOTE, CABLE_DRAWINGS_SHEET

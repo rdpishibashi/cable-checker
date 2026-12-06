@@ -1,7 +1,7 @@
 """viewer 用の強調（文字の位置と記号、図形）を、照合の行から作る（モデル層。streamlit 非依存）。
 
 `consistency._evaluate_row()` が、行の照合を終えたあとに `row_marks()`・`row_shapes()` を呼ぶ。照合の記号・根拠は変えない（読むだけ）。
-このモジュールは `consistency` を import しない（`consistency` → `highlights` の一方向）。照合のセル（`consistency._Cell`）は、
+このモジュールは `consistency` を import しない（`consistency` → `highlights` の一方向）。照合のセル（`checks.cell.Cell`）は、
 `comparisons`（[(図面の種別, 記号, 根拠)]）・`symbol`・`decided`（展開接続図でユニットを決めた文字）の属性を読むだけで、型には依存しない。
 結果は行の `marks`・`shapes`（Excel には出ない）になり、`cable_focus` が図面ごとにまとめ、`cable_preview` が viewer のデータにする。
 """

@@ -294,6 +294,13 @@ def test_preview_comes_before_the_download_button_and_stays_open_after_selection
     assert types.index('expander') < types.index('download_button')
     at.selectbox(key='preview_sheet_check').select('照合明細').run()
     assert at.session_state['preview_expanded_check'] is True
+    # プレビューの表に改行は無く、複数データの区切りは目印（⏎）になる（Excel は改行のまま）。この入力では 405 が2図面に出るケーブルが複数データになる
+    at.selectbox(key='preview_sheet_check').select('ケーブル記載図面').run()
+    shown = at.dataframe[0].value
+    assert not shown.astype(str).apply(lambda col: col.str.contains('\n')).any().any()
+    assert shown['展開接続図'].str.contains(' ⏎ ').any()
+    workbook = openpyxl.load_workbook(io.BytesIO(at.session_state['check_result']['xlsx'][True]))['ケーブル記載図面']
+    assert any('\n' in str(c.value) for row in workbook.iter_rows(min_row=2) for c in row)
 
 
 def test_include_details_checkbox_switches_preview_and_download_between_all_and_basic_sheets(tmp_path):

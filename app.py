@@ -17,7 +17,7 @@ from model.consistency_output import build_workbook as build_check_workbook
 from model.consistency_output import sheet_colors as check_sheet_colors
 from model.consistency_output import sheet_plan as check_sheet_plan
 from view import cable_viewer
-from view.preview_layout import column_widths, sheet_select_width, style_frame
+from view.preview_layout import column_widths, display_frame, sheet_select_width, style_frame
 
 st.set_page_config(page_title="Cable-checker", page_icon="🔌", layout="wide")
 
@@ -171,10 +171,12 @@ def _render_check_preview(result, include_details):
     with st.expander("分析結果プレビュー", expanded=st.session_state.get(open_key, False)):
         sheet = st.selectbox("シートを選択", names, key=key, on_change=mark_expanded, width=sheet_select_width(names))
         frame, cable_rows = sheets[sheet]
+        colors = check_sheet_colors(sheet, frame, cable_rows)
+        frame = display_frame(frame)                     # 改行は目印（⏎）に（Excel は改行のまま）
         widths, table_width = column_widths(frame)
         column_config = {col: st.column_config.Column(width=px) for col, px in widths.items()}
-        # Excel と同じ色（選んだシートだけ作る）。セル内の改行は st.dataframe では空白つなぎの1行に見える（Excel は改行・上詰め）
-        st.dataframe(style_frame(frame, check_sheet_colors(sheet, frame, cable_rows)), width=table_width, hide_index=True,
+        # Excel と同じ色（選んだシートだけ作る）。st.dataframe はセル内の改行・上詰めを描けない（Excel は改行・上詰め）
+        st.dataframe(style_frame(frame, colors), width=table_width, hide_index=True,
                      column_config=column_config, key='preview_table_check')
 
 

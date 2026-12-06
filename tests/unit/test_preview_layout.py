@@ -1,7 +1,7 @@
 """view/preview_layout.py のテスト。守るもの: シート選択はメニューと分かる狭い幅（最長シート名に合わせる）、表の列幅はデータ長に合わせる。"""
 import pandas as pd
 
-from view.preview_layout import MAX_COLUMN_CHARS, chars_to_px, column_widths, sheet_select_width, style_frame
+from view.preview_layout import LINE_MARK, MAX_COLUMN_CHARS, chars_to_px, column_widths, display_frame, sheet_select_width, style_frame
 
 
 def test_sheet_select_width_has_a_floor_and_follows_longest_name():
@@ -35,3 +35,14 @@ def test_style_frame_colors_only_the_given_cells_and_returns_the_frame_when_ther
     assert html.count('background-color: #FEF1F5') == 1 and html.count('color: #9C0006') == 1
     import re
     assert re.search(r'row1_col1 \{\s*background-color: #FEF1F5;\s*color: #9C0006', html)
+
+
+def test_display_frame_marks_line_breaks_for_the_preview_without_changing_the_source():
+    """守るもの（ユーザー決定 2026-12-06）: `st.dataframe` は改行を描けず空白でつなげるので、プレビューだけ改行を目印（⏎）にして区切りを見えるようにする。
+    元の表（Excel の元）は改行のまま。数値・欠損の列は触らず、行・列の位置は同じ（色の指定がそのまま使える）。"""
+    df = pd.DataFrame({'図番': ['EE1\nEE2', 'EE3'], '件数': pd.array([1, None], dtype='Int64')})
+    shown = display_frame(df)
+    assert shown['図番'].tolist() == [f'EE1{LINE_MARK}EE2', 'EE3'] and LINE_MARK == ' ⏎ '
+    assert df['図番'].tolist() == ['EE1\nEE2', 'EE3']
+    assert shown['件数'].equals(df['件数']) and list(shown.index) == list(df.index)
+    assert column_widths(shown)[0]['図番'] == chars_to_px(3 + len(LINE_MARK) + 3)      # 目印を含めた1行の長さで列幅を測る

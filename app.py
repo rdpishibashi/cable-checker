@@ -29,7 +29,7 @@ SECTION_STATUS_TEXT = "結果をまとめています…"
 
 
 def _target_files(uploaded):
-    """アップロードから処理対象（図番形式の .dxf・同名は先の1件）を選ぶ。
+    """入力ファイルから処理対象（図番形式の .dxf・同名は先の1件）を選ぶ。
 
     Returns: (対象の UploadedFile リスト, 無視した件数, 同名でスキップした名前, DWG の名前)
     DWG（図番形式の .dwg）は DXF でないので処理できない。無視した件数には含めない。
@@ -96,7 +96,7 @@ def _render_header():
     with st.expander("ℹ️ プログラム説明", expanded=False):
         st.info("\n".join([
             "**使用手順：**",
-            "1. 展開接続図（405）とケーブル図（393）のDXFファイルを、それぞれのアップロード欄にアップロードします"
+            "1. 展開接続図（405）とケーブル図（393）のDXFファイルを、それぞれの入力ファイル欄に登録します"
             "（複数可・フォルダ可。図番の形式でないファイルは無視されます。DWGファイルは読み込めないので、"
             "DXFに変換してください。両方に同じ名前のファイルがあるときは、展開接続図の側を使います）。"
             "両方のアップロードが完了すると「整合性をチェック」ボタンが有効になります",
@@ -200,18 +200,18 @@ def _related_drawings(texts, uploaded_by_stem):
     if not refs:
         st.caption("関連図面（図中の参照 `(-xxx-xx)`）はありません。")
         return []
-    lines = ["**関連図面**（図中の参照 `(-xxx-xx)`。アップロードに一致する図面があれば、下の開閉枠で表示できます）"]
+    lines = ["**関連図面**（図中の参照 `(-xxx-xx)`。入力ファイルに一致する図面があれば、下の開閉枠で表示できます）"]
     for r in refs:
-        found = '、'.join(r['matches']) if r['matches'] else 'アップロードに無い'
+        found = '、'.join(r['matches']) if r['matches'] else '入力ファイルに無い'
         lines.append(f"- `{r['pattern']}`（図中の文字: {' ／ '.join(r['texts'][:3])}）→ {found}")
     st.markdown('\n'.join(lines))
     return refs
 
 
 def _render_drawing_section(result, files_405, files_393):
-    """「図面の確認」: アップロードした図面を種別のタイトル付きの開閉枠で表示する。
+    """「図面の確認」: 入力ファイル図面を種別のタイトル付きの開閉枠で表示する。
     展開接続図を選ぶと、ケーブル番号を1つ選べる（関連する一覧表・線番設定表・製作図・展開接続図を並べて、関連する文字を記号の色で示す）。
-    展開接続図の図中の参照 `(-xxx-xx)` は「関連図面」として一覧し、アップロードに一致する図面は開閉枠で表示できる。"""
+    展開接続図の図中の参照 `(-xxx-xx)` は「関連図面」として一覧し、入力ファイルに一致する図面は開閉枠で表示できる。"""
     options = _drawing_options(files_405, files_393)
     if not options:
         return

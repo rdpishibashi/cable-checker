@@ -245,6 +245,26 @@ def test_index_sheet_is_sorted_by_kind_then_drawing_number_across_both_sets():
     assert index['図番'].tolist() == ['EE9-001A', 'EE9-002', 'EE9-003', 'EE9-009', 'EE9-004', 'EE9-005', 'EE9-000', 'EE9-001']
 
 
+@pytest.mark.parametrize('drawing_set, title, subtitle, expect', [
+    ('405', 'ELECTRICAL SCHEMATIC DIAGRAM', 'Ｉ／Ｆ ＢＯＸ ＦＡＮ ＡＬＡＲＭ', '展開接続図'),             # 展開接続図（照合に使っていなくても）
+    ('405', 'ELECTRICAL SCHEMATIC DAGRAM', 'ＥＴＨＥＲＣＡＴ（Ｒ１）', '展開接続図'),                  # EE6892-405-17A の `DAGRAM` の誤記も
+    ('405', 'ELECTRICAL SCHEMATIC DIAGRAM', 'ＭＯＤＵＬＥ Ｒ１ ＤＩＡＧＲＡＭ ＬＩＳＴ', 'その他'),      # 図面の一覧（`DIAGRAM LIST`）は展開接続図ではない。EE5207-405A
+    ('405', '', '', 'その他'),
+    ('393', 'ケーブル製作図', '', 'ケーブル製作図'),                                                  # 表が見つからない製作図（EE3298-568-01A）
+    ('393', 'ケ－ブル製作図', '', 'ケーブル製作図'),                                                  # 長音が全角ハイフン（EE3298-574-02A）
+    ('393', 'ラベル仕様書', '', 'その他'),
+    ('393', 'ELECTRICAL SCHEMATIC DIAGRAM', '', 'その他'),                                            # セットが違えば当てはめない
+])
+def test_index_kind_of_a_drawing_without_a_read_kind_comes_from_its_title(drawing_set, title, subtitle, expect):
+    """守るもの（ユーザー指摘 2026-12-06）: 照合に使っていない展開接続図（一覧表の接続図パターンが指さない 405）や、表が見つからない製作図は、読み取りの種類が付かず `その他` になっていた。
+    図面一覧の「図面の種類」は、種類が付かなかった図面に限り、タイトルから決める（`ELECTRICAL SCHEMATIC`・`ケーブル製作図`。`DIAGRAM LIST` を含むものは展開接続図から除く）。"""
+    drawing = {'drawing_number': 'EE0000-000-00A', 'set': drawing_set, 'kinds': [], 'list_rows': [], 'wire_rows': []}
+    ext = {'drawing_number': 'EE0000-000-00A', 'title': title, 'subtitle': subtitle, 'cables': []}
+    assert out._index_cable_counts(drawing, ext)[0] == expect
+    drawing['kinds'] = ['線番設定表']                                                                # 読み取りの種類が付いていれば、そちらが優先（タイトルは見ない）
+    assert out._index_cable_counts(drawing, ext)[0] == '線番設定表'
+
+
 def test_index_cable_count_per_kind_unique_w_no_fab_tables_other_and_several_kinds():
     """守るもの（ユーザー指示 2026-12-06）: 線番設定表・ケーブル一覧表のケーブル数は W No. 欄のユニークなケーブル番号の数（同じ番号の複数行は1つ。`CABLE_BODY` に合わない `X03110` は数えない）。
     製作図は表の数。種類なしは `その他`（抽出結果のユニークな番号の数）。複数の種類を持つ図面は、種類ごとに改行で並べる。"""

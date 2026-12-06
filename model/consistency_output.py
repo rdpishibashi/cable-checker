@@ -10,6 +10,7 @@
 """
 import io
 import re
+import unicodedata
 
 import pandas as pd
 
@@ -304,14 +305,38 @@ def _wno_cables(rows):
     return len({c for r in rows for c in _values(r.get('ケーブル番号')) if body.fullmatch(c)})
 
 
+_FAB_TITLE = re.compile('ケ[ーｰ\\-‐−–—]ブル製作図')                    # `ケ－ブル製作図`（長音が全角ハイフン）も NFKC 後の `-` で受ける
+
+
+def _kind_from_title(drawing_set, extract):
+    """種類が決まらなかった図面（照合に使っておらず、読み取りの種類が付かなかったもの）の図面の種類を、タイトルから決める（図面一覧の表示だけ。照合には使わない）。
+
+    展開接続図（405 のセット）: タイトルに `ELECTRICAL SCHEMATIC`（`DAGRAM` の誤記も可）があり、タイトル・サブタイトルに `DIAGRAM LIST` が無いもの
+    （`DIAGRAM LIST` は図面の一覧表で、展開接続図ではない。EE5207-405A）。ケーブル製作図（393 のセット）: タイトルが `ケーブル製作図`（表が見つからない図面。EE3298-568-01A）。
+    Returns: 図面の種類、または None。"""
+    squash = lambda s: re.sub(r'\s+', '', unicodedata.normalize('NFKC', s or '')).upper()   # noqa: E731
+    title, whole = squash(extract.get('title')), squash(extract.get('title')) + squash(extract.get('subtitle'))
+    if drawing_set == SET_405 and 'ELECTRICALSCHEMATIC' in title and 'DIAGRAMLIST' not in whole:
+        return KIND_SCHEMATIC
+    if drawing_set == SET_393 and _FAB_TITLE.search(title):
+        return KIND_FAB
+    return None
+
+
+def _index_kinds(drawing, extract):
+    """図面一覧の「図面の種類」の並び（`INDEX_KIND_ORDER` の順）。読み取りの種類が無ければタイトルから（`_kind_from_title`）、それも無ければ `その他`。"""
+    kinds = list(drawing['kinds']) or [k for k in (_kind_from_title(drawing.get('set'), extract),) if k]
+    return sorted(kinds, key=INDEX_KIND_ORDER.index) or [OTHER_KIND]
+
+
 def _index_cable_counts(drawing, extract):
     """図面一覧の「図面の種類」と「ケーブル数」。種類ごとに1行（複数の種類は改行で並べる）。
     展開接続図: 図面にあるユニークなケーブル番号の数／ケーブル製作図: 図面にある表の数（線で結ばれた左右の表の組。`fab_tables`）／線番設定表・ケーブル一覧表: W No. 欄のユニークなケーブル番号の数。
-    種類が決まらない図面は `その他`（図面にあるユニークなケーブル番号の数）。Returns: (図面の種類の文字列, ケーブル数〈種類が1つなら整数、複数なら改行で並べた文字列〉)。"""
+    種類が決まらない図面は、タイトルから決める（`_kind_from_title`）。それも無ければ `その他`（図面にあるユニークなケーブル番号の数）。Returns: (図面の種類の文字列, ケーブル数〈種類が1つなら整数、複数なら改行で並べた文字列〉)。"""
     unique = len({c['cable'] for c in extract['cables']})
     counts = {KIND_SCHEMATIC: unique, KIND_FAB: drawing.get('fab_tables', 0),
               KIND_WIRE: _wno_cables(drawing['wire_rows']), KIND_LIST: _wno_cables(drawing['list_rows'])}
-    kinds = sorted(drawing['kinds'], key=INDEX_KIND_ORDER.index) or [OTHER_KIND]
+    kinds = _index_kinds(drawing, extract)
     numbers = [counts.get(k, unique) for k in kinds]
     return '\n'.join(kinds), numbers[0] if len(numbers) == 1 else '\n'.join(str(n) for n in numbers)
 
@@ -326,7 +351,7 @@ def index_frame(result):
         e = extracts[(d['set'], d['drawing_number'])]
         remark = [x for x, on in (('文字が無い', d['no_text']), ('照合に使っていない', d['drawing_number'] in unused)) if on]
         kinds, count = _index_cable_counts(d, e)
-        first = min((INDEX_KIND_ORDER.index(k) for k in d['kinds']), default=len(INDEX_KIND_ORDER))
+        first = min((INDEX_KIND_ORDER.index(k) for k in _index_kinds(d, e) if k in INDEX_KIND_ORDER), default=len(INDEX_KIND_ORDER))
         rows.append((first, d['drawing_number'], [kinds, d['drawing_number'], e['title'], e['subtitle'], count, '\n'.join(remark)]))
     return pd.DataFrame([r for _first, _name, r in sorted(rows, key=lambda x: x[:2])], columns=INDEX_COLUMNS)
 

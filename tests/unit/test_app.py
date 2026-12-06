@@ -178,11 +178,15 @@ def test_405_set_with_filler_393_runs_extraction_and_comparison(tmp_path):
     run_check_click(at)
     assert not at.error
     sheets = at.selectbox(key='preview_sheet_check')
-    assert sheets.options[:7] == ['Summary', '記号の説明', '図面一覧', '図面の関係', 'ケーブル抽出', 'ケーブル記載図面', '整合性チェック']
+    assert sheets.options == ['図面一覧', '図面の関係', 'ケーブル記載図面', '照合明細', '図番パターン照合', '展開接続図', 'ケーブル一覧表', '線番設定表',
+                              '製作図の接続表', 'Summary', '記号の説明']
     assert any('展開接続図 1 図面・ケーブル図 1 図面' in v and 'ケーブル番号 2 件（両方 0・展開接続図だけ 2・ケーブル図だけ 0）' in v
                and '一覧表の行 0 行' in v for v in values(at.caption))
     sheets.select('ケーブル記載図面').run()
-    assert at.dataframe[0].value.values.tolist() == [['M39001', 'EE1234-405-01A', '', '', ''], ['M65A61', 'EE1234-405-01A', '', '', '']]
+    frame = at.dataframe[0].value
+    assert list(frame.columns)[:2] == ['ケーブル番号', '備考'] and list(frame.columns)[-4:] == ['展開接続図不備', 'ケーブル一覧表不備', '線番設定表不備', 'ケーブル製作図不備']
+    assert frame[['ケーブル番号', '展開接続図', 'ケーブル一覧表', '線番設定表', 'ケーブル製作図']].values.tolist() == [
+        ['M39001', 'EE1234-405-01A', '', '', ''], ['M65A61', 'EE1234-405-01A', '', '', '']]
 
 
 def test_393_set_with_filler_405_runs_the_consistency_check_without_schematics(tmp_path):
@@ -191,11 +195,11 @@ def test_393_set_with_filler_405_runs_the_consistency_check_without_schematics(t
     run_check_click(at)
     assert not at.error
     assert any('一覧表の行 2 行（不整合 2 行・要確認 0 行）' in v for v in values(at.caption))
-    at.selectbox(key='preview_sheet_check').select('整合性チェック').run()
+    at.selectbox(key='preview_sheet_check').select('照合明細').run()
     frame = at.dataframe[0].value
-    assert set(frame['図面の対応｜展開接続図']) == {'－'} and set(frame['ケーブル番号']) == {'M39001', 'M39002'}
+    assert set(frame[frame['項目'] == '展開接続図']['判定']) == {'－'} and set(frame['ケーブル番号']) == {'M39001', 'M39002'}
     at.selectbox(key='preview_sheet_check').select('ケーブル記載図面').run()
-    assert [r[1] for r in at.dataframe[0].value.values.tolist()] == ['', '']
+    assert [r[2] for r in at.dataframe[0].value.values.tolist()] == ['', '']
 
 
 def test_both_sets_check_the_schematic_pointed_at_by_the_list_and_report_unused(tmp_path):
@@ -207,9 +211,10 @@ def test_both_sets_check_the_schematic_pointed_at_by_the_list_and_report_unused(
     assert not at.error
     assert any('照合した展開接続図 1）' in v for v in values(at.caption))
     assert any('照合に使っていない図面 1 件: EE5555-999-09A' in v for v in values(at.info))
-    at.selectbox(key='preview_sheet_check').select('整合性チェック').run()
-    row = at.dataframe[0].value.iloc[0]
-    assert row['ケーブル番号'] == 'M65206' and row['図面の対応｜展開接続図'] == '○' and row['端末1｜機器符号'] == '○'
+    at.selectbox(key='preview_sheet_check').select('照合明細').run()
+    detail = at.dataframe[0].value
+    judge = lambda item: detail[(detail['ケーブル番号'] == 'M65206') & (detail['項目'] == item)].iloc[0]['判定']   # noqa: E731
+    assert judge('展開接続図') == '○' and judge('端末1 機器符号') == '○'
     at.selectbox(key='preview_sheet_check').select('展開接続図').run()
     assert set(at.dataframe[0].value['図番']) == {'EE1234-405-01A'}
     at.selectbox(key='preview_sheet_check').select('図面一覧').run()
@@ -272,9 +277,9 @@ def test_downloaded_excel_has_the_same_sheets_as_the_preview(tmp_path):
     at = run_app(*both_sets(tmp_path))
     run_check_click(at)
     assert [b.proto.label for b in at.download_button] == ['分析結果ダウンロード']
-    book = openpyxl.load_workbook(io.BytesIO(at.session_state['check_result']['xlsx']))
+    book = openpyxl.load_workbook(io.BytesIO(at.session_state['check_result']['xlsx'][True]))
     assert book.sheetnames == at.selectbox(key='preview_sheet_check').options
-    assert book.sheetnames[1:7] == ['記号の説明', '図面一覧', '図面の関係', 'ケーブル抽出', 'ケーブル記載図面', '整合性チェック']
+    assert book.sheetnames[:4] == ['図面一覧', '図面の関係', 'ケーブル記載図面', '照合明細'] and book.sheetnames[-2:] == ['Summary', '記号の説明']
 
 
 # ---------------------------------------------------------------- プレビュー
@@ -283,12 +288,35 @@ def test_preview_comes_before_the_download_button_and_stays_open_after_selection
     """守るもの: 「分析結果プレビュー」（枠は初回は閉じ、操作したら開いたまま）の下に「分析結果ダウンロード」。"""
     at = run_app(*both_sets(tmp_path))
     run_check_click(at)
-    assert at.selectbox(key='preview_sheet_check').value == 'Summary'
+    assert at.selectbox(key='preview_sheet_check').value == '図面一覧'
     assert 'preview_expanded_check' not in at.session_state                 # 初回は閉じている
     types = [c.type for c in at.main.children.values()]
     assert types.index('expander') < types.index('download_button')
-    at.selectbox(key='preview_sheet_check').select('ケーブル抽出').run()
+    at.selectbox(key='preview_sheet_check').select('照合明細').run()
     assert at.session_state['preview_expanded_check'] is True
+
+
+def test_include_details_checkbox_switches_preview_and_download_between_all_and_basic_sheets(tmp_path):
+    """守るもの（ユーザー決定 2026-12-06）: 「チェック結果」の「照合詳細を含む」は初期値オン（全11シート）。オフにするとプレビューの選択肢とダウンロードする Excel が
+    図面一覧・図面の関係・ケーブル記載図面の3シートだけになる（切り替えても整合性チェックはやり直さない）。照合明細を選んでいるときにオフにしても例外にならず、先頭に戻る。"""
+    at = run_app(*both_sets(tmp_path))
+    run_check_click(at)
+    box = at.checkbox(key='include_details_check')
+    assert box.label == '照合詳細を含む' and box.value is True
+    assert len(at.selectbox(key='preview_sheet_check').options) == 11
+    at.selectbox(key='preview_sheet_check').select('照合明細').run()
+    result_before = at.session_state['check_result']['result']
+    url_all = at.download_button[0].proto.url                 # AppTest の URL は配るファイルの内容のハッシュ（内容が変われば変わる）
+    at.checkbox(key='include_details_check').uncheck().run()
+    assert not at.exception
+    assert at.selectbox(key='preview_sheet_check').options == ['図面一覧', '図面の関係', 'ケーブル記載図面']
+    assert at.selectbox(key='preview_sheet_check').value == '図面一覧'
+    assert at.session_state['check_result']['result'] is result_before          # やり直さない
+    assert at.session_state['check_result']['xlsx'][False] != at.session_state['check_result']['xlsx'][True]
+    assert at.download_button[0].proto.url != url_all          # ダウンロードされるのもオフの Excel
+    assert openpyxl.load_workbook(io.BytesIO(at.session_state['check_result']['xlsx'][False])).sheetnames == ['図面一覧', '図面の関係', 'ケーブル記載図面']
+    at.checkbox(key='include_details_check').check().run()
+    assert len(at.selectbox(key='preview_sheet_check').options) == 11 and at.download_button[0].proto.url == url_all
 
 
 @pytest.fixture

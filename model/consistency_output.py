@@ -1,12 +1,11 @@
-"""整合性チェックの Excel 出力とプレビュー（streamlit 非依存）。1つの Excel に、整合性チェック・ケーブル番号の抽出と比較をまとめる。
+"""整合性チェックの Excel 出力とプレビュー（streamlit 非依存）。1つの Excel に、整合性チェック・ケーブル番号の比較・照合明細をまとめる。
 
-シート構成: `Summary`（項目ごとの記号の件数と、図面・ケーブル番号の件数）→ `記号の説明`（記号・項目の判定条件・根拠の語。`legend.py`）→
-`図面一覧`（抽出した図面）→ `図面の関係`（展開接続図ごとの関連する一覧表・線番設定表・製作図）→ `ケーブル抽出`（ケーブル番号）→
-`ケーブル記載図面`（ケーブルごとに、記載している展開接続図・一覧表・線番設定表・製作図の図番。行の区分で色分け）→ `整合性チェック`（1ケーブル1行＝一覧表の行。項目のセルは
-記号で、照合明細の該当行へのリンク）→ `照合明細`（セルごとの根拠）→ `芯線照合`（線番接続IDごとの線番・PIN・色）→
-`展開接続図`・`ケーブル一覧表`・`線番設定表`・`製作図の接続表`（読み取った明細）→ `製作図の文字`・`図番パターン照合`（根拠）。
+シート構成（`FIXED_SHEET_NAMES`）: `図面一覧`（抽出した図面）→ `図面の関係`（展開接続図ごとの関連する一覧表・線番設定表・製作図）→
+`ケーブル記載図面`（ケーブルごとに、備考・記載している展開接続図・一覧表・線番設定表・製作図の図番・4つの不備の欄。行の区分で色分け）→
+**ここまでが基本のシート（`BASIC_SHEET_NAMES`）**。以降は「照合詳細を含む」（`include_details`）のときだけ:
+`照合明細`（セルごとの根拠）→ `図番パターン照合`（根拠）→ `展開接続図`・`ケーブル一覧表`・`線番設定表`・`製作図の接続表`（読み取った明細）→
+`Summary`（項目ごとの記号の件数と、図面・ケーブル番号の件数）→ `記号の説明`（記号・項目の判定条件・根拠の語。`legend.py`）。
 画面の「分析結果プレビュー」と Excel は同じ `preview_sheets()` から作る（別実装にしない）。
-プレビューの `整合性チェック` は見出し1段（`グループ｜項目`）、Excel は2段見出し（グループを結合）。
 記号の色は他の比較ツールと同じ薄い配色（○＝薄い緑、△＝薄い黄、×＝薄いピンク、？＝薄い青、－＝色なし）。
 """
 import io
@@ -16,54 +15,51 @@ import pandas as pd
 from . import cable_list_table, legend
 from .cable_compare import count_rows
 from .consistency import (ITEM_COLUMNS, ITEMS, KIND_FAB, KIND_LIST, KIND_SCHEMATIC, KIND_WIRE, NA, SEP, SET_393,
-                          SET_405, SYMBOLS, drawing_relations, fab_drawings_by_cable, fab_text_rows, pattern_resolutions)
+                          SET_405, SYMBOLS, drawing_relations, fab_drawings_by_cable, pattern_resolutions)
 from .cell_values import codes as _codes, values as _values
 from .excel_output import display_width
-from .symbols import EXCEL_COLORS, VIEWER_COLORS
+from .symbols import EXCEL_COLORS, NG, UNREAD, VIEWER_COLORS, WEAK, worst
 from .wire_number_table import split_unit_terminal
 
 EXCEL_FILENAME = 'cable_consistency.xlsx'
 
 SUMMARY_SHEET = 'Summary'
-CHECK_SHEET = '整合性チェック'
 DETAIL_SHEET = '照合明細'
-WIRE_CHECK_SHEET = '芯線照合'
 INDEX_SHEET = '図面一覧'
 LEGEND_SHEET = '記号の説明'
 RELATION_SHEET = '図面の関係'
 RELATION_COLUMNS = ['展開接続図', 'ケーブル一覧表', '線番設定表', 'ケーブル製作図']
-EXTRACT_SHEET = 'ケーブル抽出'
 CABLE_DRAWINGS_SHEET = 'ケーブル記載図面'
 LIST_SHEET = 'ケーブル一覧表'
 WIRE_SHEET = '線番設定表'
 CONN_SHEET = '製作図の接続表'
 SCHEMATIC_SHEET = '展開接続図'
 PATTERN_SHEET = '図番パターン照合'
-TEXT_SHEET = '製作図の文字'
 # シートの並び順
-FIXED_SHEET_NAMES = [SUMMARY_SHEET, LEGEND_SHEET, INDEX_SHEET, RELATION_SHEET, EXTRACT_SHEET, CABLE_DRAWINGS_SHEET, CHECK_SHEET, DETAIL_SHEET, WIRE_CHECK_SHEET, SCHEMATIC_SHEET,
-                     LIST_SHEET, WIRE_SHEET, CONN_SHEET, TEXT_SHEET, PATTERN_SHEET]
+FIXED_SHEET_NAMES = [INDEX_SHEET, RELATION_SHEET, CABLE_DRAWINGS_SHEET, DETAIL_SHEET, PATTERN_SHEET, SCHEMATIC_SHEET, LIST_SHEET, WIRE_SHEET, CONN_SHEET,
+                     SUMMARY_SHEET, LEGEND_SHEET]
+# 「照合詳細を含む」がオフのときのシート（照合明細より前）
+BASIC_SHEET_NAMES = FIXED_SHEET_NAMES[:FIXED_SHEET_NAMES.index(DETAIL_SHEET)]
 SET_LABELS = {SET_405: '展開接続図（405）', SET_393: 'ケーブル図（393）'}
 INDEX_COLUMNS = ['セット', '図番', 'タイトル', 'サブタイトル', '図面の種類', 'ケーブル数', '備考']
-EXTRACT_COLUMNS = ['ケーブル番号', '備考', '図番', '図面種別', 'タイトル', 'サブタイトル']
-CABLE_DRAWINGS_COLUMNS = ['ケーブル番号', KIND_SCHEMATIC, KIND_LIST, KIND_WIRE, KIND_FAB]
+REMARK_COLUMN = '備考'
+DEFECT_SCHEMATIC, DEFECT_LIST, DEFECT_WIRE, DEFECT_FAB = '展開接続図不備', 'ケーブル一覧表不備', '線番設定表不備', 'ケーブル製作図不備'
+DEFECT_COLUMNS = [DEFECT_SCHEMATIC, DEFECT_LIST, DEFECT_WIRE, DEFECT_FAB]
+DRAWING_COLUMNS = [KIND_SCHEMATIC, KIND_LIST, KIND_WIRE, KIND_FAB]            # 図番の列
+CABLE_DRAWINGS_COLUMNS = ['ケーブル番号', REMARK_COLUMN, *DRAWING_COLUMNS, *DEFECT_COLUMNS]
+DEFECT_SYMBOLS = (NG, UNREAD, WEAK)                                           # 不備の欄に載せる比較の記号（○・－・比較なしは載せない）
 # 「ケーブル記載図面」の行の区分 → セルの色（背景, 文字）。薄い配色（Tools/CLAUDE.md の Excel Output Pattern）
 CABLE_ONLY_405, CABLE_WITH_405, CABLE_NO_405, CABLE_ALL = '405only', 'with405', 'no405', 'all'
 CABLE_STATUS_COLORS = {
     CABLE_ONLY_405: ('#FEF1F5', '#9C0006'),     # 展開接続図だけ＝ピンク
-    CABLE_WITH_405: ('#EAF1FB', '#1F4E79'),     # 展開接続図と、ほかの図面のどれか＝青（展開接続図と存在している図面のセル）
+    CABLE_WITH_405: ('#FFF6D5', '#9C6500'),     # 展開接続図と、ほかの図面のどれか（揃っていない）＝黄（展開接続図と存在している図面のセル）
     CABLE_NO_405: ('#FFF6D5', '#9C6500'),       # 展開接続図が無く、ほかの図面のどれか＝黄（存在している図面のセル）
     CABLE_ALL: ('#EAF7EC', '#006100'),          # すべて揃っている＝緑
 }
 
 SUMMARY_COLUMNS = ['項目', *SYMBOLS, '件数']
-CHECK_KEYS = ['ケーブル番号', '一覧表の図番', '一覧表の行', '不整合数', '要確認数']
-CHECK_COLUMNS = [*CHECK_KEYS, *ITEM_COLUMNS]
 DETAIL_COLUMNS = ['ケーブル番号', '一覧表の図番', '一覧表の行', '項目', '判定', '一覧表の値', '線番設定表の値', '製作図の値',
                   '展開接続図の値', '判断根拠', '参照した図面']
-WIRE_CHECK_COLUMNS = ['ケーブル番号', '一覧表の図番', '一覧表の行', '線番接続ID', '線番設定表の線番', '製作図の端1 PIN', '製作図の端2 PIN',
-                      '製作図の線番', '製作図の色', '展開接続図の端- PIN', '展開接続図の端+ PIN', '展開接続図のラベル',
-                      '判定（PIN）', '判定（線番）', '判定（色）', '製作図', '線番設定表', '展開接続図']
 LIST_COLUMNS = ['図番', '行', *cable_list_table.FIELDS, '削除された値']
 CONN_COLUMNS = ['図番', '端の数',
                 *[f'端{k}_{x}' for k in (1, 2) for x in ('表', '位置', '行', '線番', 'PIN No.')],
@@ -73,9 +69,6 @@ SCHEMATIC_COLUMNS = ['図番', 'ケーブル番号', '出現', '描き方', '備
                      *[f'端{s}_{x}' for s in '-+' for x in _END_FIELDS]]
 
 SYMBOL_COLORS = EXCEL_COLORS     # 記号 → Excel のセル色（背景, 文字）。定義は symbols.py
-
-# 内部リンクは1シートに 65,530 件まで。超えるときはリンクを付けず記号だけを書く
-_MAX_LINKS = 60000
 
 
 def _cell_text(value):
@@ -139,21 +132,10 @@ def relation_frame(result):
     return pd.DataFrame(rows, columns=RELATION_COLUMNS)
 
 
-def check_frame(result):
-    rows = [[r[k] for k in CHECK_KEYS] + [r['cells'][c] for c in ITEM_COLUMNS] for r in result['rows']]
-    frame = pd.DataFrame(rows, columns=CHECK_COLUMNS)
-    frame['一覧表の行'] = _int_or_blank(frame['一覧表の行'])     # 一覧表に無いケーブルの行は空
-    return frame
-
-
 def detail_frame(result):
     frame = pd.DataFrame([[d[c] for c in DETAIL_COLUMNS] for d in result['details']], columns=DETAIL_COLUMNS)
     frame['一覧表の行'] = _int_or_blank(frame['一覧表の行'])
     return frame
-
-
-def wire_check_frame(result):
-    return pd.DataFrame([[w[c] for c in WIRE_CHECK_COLUMNS] for w in result['wires']], columns=WIRE_CHECK_COLUMNS)
 
 
 def list_frame(result):
@@ -231,10 +213,6 @@ def pattern_frame(result):
     return pd.DataFrame([[r[c] for c in columns] for r in pattern_resolutions(result['drawings'])], columns=columns)
 
 
-def text_frame(result):
-    return pd.DataFrame(fab_text_rows(result['drawings']), columns=['図番', '文字'])
-
-
 def index_frame(result):
     """抽出した図面の一覧（展開接続図のセット → ケーブル図のセット。それぞれ図番順）。"""
     unused = set(result['unused'])
@@ -249,43 +227,77 @@ def index_frame(result):
     return pd.DataFrame(rows, columns=INDEX_COLUMNS)
 
 
-def extract_frame(result):
-    """抽出したケーブル番号（ケーブル番号×備考×図番。ケーブル番号→図番の昇順）。図面種別は、405 のセットは「展開接続図」、393 のセットは読み取った種類
-    （ケーブル一覧表・線番設定表・ケーブル製作図。複数なら `、` 区切り）。タイトル・サブタイトルは図面のもの。"""
-    kinds = {d['drawing_number']: d['kinds'] for d in result['drawings']}
-    rows = []
+def cable_remarks(result):
+    """ケーブル番号 → 備考（抽出結果の備考を、展開接続図のセット → ケーブル図のセットの図番順に、重複を除いて `、` でつなぐ）。"""
+    found = {}
     for drawing_set in (SET_405, SET_393):
         for r in result['extracts'][drawing_set]:
-            kind = KIND_SCHEMATIC if drawing_set == SET_405 else '、'.join(kinds.get(r['drawing_number'], []))
-            rows += [[c['cable'], c['remark'], r['drawing_number'], kind, r['title'], r['subtitle']] for c in r['cables']]
-    rows.sort(key=lambda x: (x[0], x[2], x[1]))
-    return pd.DataFrame(rows, columns=EXTRACT_COLUMNS)
+            for c in r['cables']:
+                if c['remark'] and c['remark'] not in found.setdefault(c['cable'], []):
+                    found[c['cable']].append(c['remark'])
+    return {cable: '、'.join(remarks) for cable, remarks in found.items()}
+
+
+def _defect_column(item):
+    """照合明細の「項目」が入る不備の欄。図面の対応の `一覧表`・`製作図` はどの欄にも入らない（None）。"""
+    if item == '展開接続図':
+        return DEFECT_SCHEMATIC
+    if item.startswith('端末') or item.startswith('ケーブル '):
+        return DEFECT_LIST
+    if item.startswith('線番設定表 '):
+        return DEFECT_WIRE
+    if item.startswith('芯線 '):
+        return DEFECT_FAB
+    return None
+
+
+def cable_defects(result):
+    """ケーブルごとの不備。照合明細の比較（`details` の `comparisons`）のうち、記号が × ・？・△ のものを1行ずつ `項目: 図面の種別 記号 根拠` にし、
+    項目で決まる欄に入れる（○・－・比較の無いセルは載せない。根拠の文字列を分けず、比較の構造から作る）。
+
+    Returns: {ケーブル番号: {欄名: (改行でつないだ文字列, 載せた記号の最も重いもの)}}。不備の無い欄は含まない。一覧表に無いケーブル（一覧表の図番が空）は含まない。
+    一覧表の行が2つ以上あるケーブルは、各行の頭に `図番 行n ` を付ける。"""
+    list_rows = {}
+    for d in result['details']:
+        if d['一覧表の図番']:
+            list_rows.setdefault(d['ケーブル番号'], set()).add((d['一覧表の図番'], d['一覧表の行']))
+    lines = {}
+    for d in result['details']:
+        column = _defect_column(d['項目'])
+        if column is None or not d['一覧表の図番']:
+            continue
+        prefix = f"{d['一覧表の図番']} 行{d['一覧表の行']} " if len(list_rows[d['ケーブル番号']]) > 1 else ''
+        for kind, symbol, basis in d['comparisons']:
+            if symbol in DEFECT_SYMBOLS:
+                lines.setdefault(d['ケーブル番号'], {}).setdefault(column, []).append((symbol, f"{prefix}{d['項目']}: {kind} {symbol} {basis}"))
+    return {cable: {column: ('\n'.join(t for _, t in items), worst(s for s, _ in items)) for column, items in columns.items()}
+            for cable, columns in lines.items()}
 
 
 def cable_drawing_rows(result):
-    """ケーブルごとに、そのケーブルが記載されている図面。
+    """ケーブルごとに、そのケーブルが記載されている図面と、備考・不備。
 
-    Returns: [{'cable', 'drawings': {列名: [図番…]}, 'status'}]（ケーブル番号の昇順）。列は 展開接続図（405 の抽出でそのケーブル番号がある図面）・
-    ケーブル一覧表・線番設定表（393 の抽出でそのケーブル番号がある図面の種類）・ケーブル製作図（一覧表の製作図パターンが当たった製作図。製作図には
-    ケーブル番号が書かれていないので、一覧表経由。ケーブル番号が書かれた製作図があればそれも）。
+    Returns: [{'cable', 'remark', 'drawings': {列名: [図番…]}, 'defects': {欄名: (文字列, 記号)}, 'status'}]（ケーブル番号の昇順）。列は 展開接続図（405 の抽出でそのケーブル番号がある図面）・
+    ケーブル一覧表・線番設定表（393 の抽出でそのケーブル番号がある図面の種類。一覧表・線番設定表は表の W No. 列のケーブル）・ケーブル製作図（一覧表の製作図パターンが
+    当たった製作図。製作図にはケーブル番号が書かれていないので、一覧表経由。ケーブル番号が書かれた製作図があればそれも）。
     status: 展開接続図だけ＝405only／展開接続図とほかのどれか＝with405／展開接続図が無くほかのどれか＝no405／4つすべて＝all。"""
     kinds = {d['drawing_number']: d['kinds'] for d in result['drawings']}
-    column_of = {KIND_LIST: KIND_LIST, KIND_WIRE: KIND_WIRE, KIND_FAB: KIND_FAB}
     cables = {}
 
     def slot(cable):
-        return cables.setdefault(cable, {c: set() for c in CABLE_DRAWINGS_COLUMNS[1:]})
+        return cables.setdefault(cable, {c: set() for c in DRAWING_COLUMNS})
     for r in result['extracts'][SET_405]:
         for c in r['cables']:
             slot(c['cable'])[KIND_SCHEMATIC].add(r['drawing_number'])
     for r in result['extracts'][SET_393]:
         for c in r['cables']:
             for kind in kinds.get(r['drawing_number'], []):
-                if kind in column_of:
-                    slot(c['cable'])[column_of[kind]].add(r['drawing_number'])
+                if kind in (KIND_LIST, KIND_WIRE, KIND_FAB):
+                    slot(c['cable'])[kind].add(r['drawing_number'])
     for cable, names in fab_drawings_by_cable(result['drawings']).items():
         if cable in cables:
             cables[cable][KIND_FAB].update(names)
+    remarks, defects = cable_remarks(result), cable_defects(result)
     rows = []
     for cable in sorted(cables):
         found = cables[cable]
@@ -296,38 +308,42 @@ def cable_drawing_rows(result):
             status = CABLE_WITH_405 if any(others) else CABLE_ONLY_405
         else:
             status = CABLE_NO_405
-        rows.append({'cable': cable, 'drawings': {k: sorted(v) for k, v in found.items()}, 'status': status})
+        rows.append({'cable': cable, 'remark': remarks.get(cable, ''), 'drawings': {k: sorted(v) for k, v in found.items()},
+                     'defects': defects.get(cable, {}), 'status': status})
     return rows
 
 
 def cable_drawings_frame(result, rows=None):
     """ケーブル記載図面の表。`rows` は `cable_drawing_rows(result)`（省略すると計算する。シートの組み立てでは色分けと共有して1回だけ計算する）。"""
-    rows = [[r['cable'], *('、'.join(r['drawings'][k]) for k in CABLE_DRAWINGS_COLUMNS[1:])] for r in (cable_drawing_rows(result) if rows is None else rows)]
+    rows = [[r['cable'], r['remark'], *('、'.join(r['drawings'][k]) for k in DRAWING_COLUMNS), *(r['defects'].get(k, ('', None))[0] for k in DEFECT_COLUMNS)]
+            for r in (cable_drawing_rows(result) if rows is None else rows)]
     return pd.DataFrame(rows, columns=CABLE_DRAWINGS_COLUMNS)
 
 
-def sheet_plan(result):
-    """出力する全シートを Excel と同じ順で `[(シート名, DataFrame, 色分けの行 または None), ...]` にする。
+def sheet_plan(result, include_details=True):
+    """出力するシートを Excel と同じ順で `[(シート名, DataFrame, 色分けの行 または None), ...]` にする。
 
-    `ケーブル記載図面` は第3要素に `cable_drawing_rows()` を持つ（Excel では行の区分でセルを色分けして書く）。
+    `include_details=False` は基本のシート（`BASIC_SHEET_NAMES`。図面一覧・図面の関係・ケーブル記載図面）だけ。
+    `ケーブル記載図面` は第3要素に `cable_drawing_rows()` を持つ（Excel では行の区分と不備の記号でセルを色分けして書く）。
     """
-    frames = {SUMMARY_SHEET: summary_frame, LEGEND_SHEET: legend_frame, RELATION_SHEET: relation_frame, CHECK_SHEET: check_frame, DETAIL_SHEET: detail_frame,
-              WIRE_CHECK_SHEET: wire_check_frame, INDEX_SHEET: index_frame, EXTRACT_SHEET: extract_frame, CABLE_DRAWINGS_SHEET: cable_drawings_frame,
+    frames = {SUMMARY_SHEET: summary_frame, LEGEND_SHEET: legend_frame, RELATION_SHEET: relation_frame, DETAIL_SHEET: detail_frame,
+              INDEX_SHEET: index_frame, CABLE_DRAWINGS_SHEET: cable_drawings_frame,
               LIST_SHEET: list_frame, WIRE_SHEET: wire_frame, CONN_SHEET: conn_frame, SCHEMATIC_SHEET: schematic_frame,
-              PATTERN_SHEET: pattern_frame, TEXT_SHEET: text_frame}
+              PATTERN_SHEET: pattern_frame}
     cable_rows = cable_drawing_rows(result)
     return [(name, cable_drawings_frame(result, cable_rows) if name == CABLE_DRAWINGS_SHEET else frames[name](result),
-             cable_rows if name == CABLE_DRAWINGS_SHEET else None) for name in FIXED_SHEET_NAMES]
+             cable_rows if name == CABLE_DRAWINGS_SHEET else None)
+            for name in (FIXED_SHEET_NAMES if include_details else BASIC_SHEET_NAMES)]
 
 
-def preview_sheets(result):
-    """出力する Excel の全シートを、Excel と同じ順で `[(シート名, DataFrame), ...]` にする（`sheet_plan()` から）。"""
-    return [(name, frame) for name, frame, _ in sheet_plan(result)]
+def preview_sheets(result, include_details=True):
+    """出力する Excel のシートを、Excel と同じ順で `[(シート名, DataFrame), ...]` にする（`sheet_plan()` から）。"""
+    return [(name, frame) for name, frame, _ in sheet_plan(result, include_details)]
 
 
 # ---------------------------------------------------------------- Excel
 
-def build_workbook(result):
+def build_workbook(result, include_details=True):
     """`run_check()` の結果から Excel のバイト列を作る（シートは `sheet_plan()`＝`preview_sheets()` と同じ）。"""
     output = io.BytesIO()
     with pd.ExcelWriter(output, engine='xlsxwriter') as writer:
@@ -337,14 +353,12 @@ def build_workbook(result):
         sym_fmts[NA] = book.add_format({'align': 'center'})
         row_fmts = {s: book.add_format({'bg_color': bg, 'font_color': fg}) for s, (bg, fg) in SYMBOL_COLORS.items()}
         cable_fmts = {k: book.add_format({'bg_color': bg, 'font_color': fg}) for k, (bg, fg) in CABLE_STATUS_COLORS.items()}
+        defect_fmts = {s: book.add_format({'bg_color': bg, 'font_color': fg, 'text_wrap': True, 'valign': 'top'}) for s, (bg, fg) in SYMBOL_COLORS.items()}
         viewer_fmts = {k: book.add_format({'bg_color': c, 'font_color': '#000000', 'align': 'center'})
                        for k, c in VIEWER_COLORS.items() if k in SYMBOLS}
-        for name, frame, cable_rows in sheet_plan(result):
-            if name == CHECK_SHEET:
-                _write_check_sheet(writer, result, frame, header_fmt, sym_fmts)
-                continue
+        for name, frame, cable_rows in sheet_plan(result, include_details):
             if cable_rows is not None:
-                _write_cable_drawings_sheet(writer, frame, cable_rows, header_fmt, cable_fmts)
+                _write_cable_drawings_sheet(writer, frame, cable_rows, header_fmt, cable_fmts, defect_fmts)
                 continue
             frame.to_excel(writer, sheet_name=name, index=False)
             ws = writer.sheets[name]
@@ -365,65 +379,32 @@ def build_workbook(result):
                     if values[0] == '記号' and values[sym_col] in sym_fmts:
                         ws.write(i, sym_col, values[sym_col], sym_fmts[values[sym_col]])
                         ws.write(i, viewer_col, values[viewer_col], viewer_fmts[values[sym_col]])
-            elif name == WIRE_CHECK_SHEET:
-                cols = [list(frame.columns).index(c) for c in ('判定（PIN）', '判定（線番）', '判定（色）')]
-                for i, values in enumerate(frame.values.tolist(), start=1):
-                    for col in cols:
-                        ws.write(i, col, values[col], sym_fmts.get(values[col]))
             ws.freeze_panes(1, 1)
             if len(frame):
                 ws.autofilter(0, 0, len(frame), len(frame.columns) - 1)
     return output.getvalue()
 
 
-def _write_cable_drawings_sheet(writer, frame, rows, header_fmt, fmts):
-    """ケーブル記載図面: 行の区分でセルを色分けする。ピンク＝展開接続図だけ（展開接続図のセット）、青＝展開接続図と存在しているほかの図面のセル、
-    黄＝展開接続図が無く存在している図面のセル、緑＝すべて揃っている。ケーブル番号のセルも行の区分の色。値の無いセルは色なし。"""
+def _write_cable_drawings_sheet(writer, frame, rows, header_fmt, fmts, defect_fmts):
+    """ケーブル記載図面: 行の区分でセルを色分けする。ピンク＝展開接続図だけ（展開接続図のセット）、黄＝揃っていない（展開接続図とほかの図面のどれか／
+    展開接続図が無くほかのどれか。存在している図面のセル）、緑＝すべて揃っている。ケーブル番号のセルも行の区分の色。値の無いセルは色なし。
+    備考は色なし。不備の欄は、載せた記号のうち最も重いものの色（照合明細と同じ。折り返して表示）、空は色なし。"""
     name = CABLE_DRAWINGS_SHEET
     frame.to_excel(writer, sheet_name=name, index=False)
     ws = writer.sheets[name]
     for col, column in enumerate(frame.columns):
         ws.write(0, col, column, header_fmt)
         ws.set_column(col, col, min(max(display_width(str(v)) for v in [column, *frame[column]]) + 2, 60))
+    n_front = len(CABLE_DRAWINGS_COLUMNS) - len(DEFECT_COLUMNS)           # ケーブル番号・備考・図番の列
     for i, (r, values) in enumerate(zip(rows, frame.values.tolist()), start=1):
-        fmt = fmts[r['status']]
         for col, value in enumerate(values):
-            ws.write(i, col, value, fmt if (col == 0 or value) else None)
+            if col >= n_front:
+                symbol = r['defects'].get(CABLE_DRAWINGS_COLUMNS[col], ('', None))[1]
+                ws.write(i, col, value, defect_fmts[symbol] if value else None)
+            elif col == 1:
+                ws.write(i, col, value)                                   # 備考は色なし
+            else:
+                ws.write(i, col, value, fmts[r['status']] if (col == 0 or value) else None)
     ws.freeze_panes(1, 1)
     if len(frame):
         ws.autofilter(0, 0, len(frame), len(frame.columns) - 1)
-
-
-def _write_check_sheet(writer, result, frame, header_fmt, sym_fmts):
-    """整合性チェック: 2段見出し（1段目＝グループを結合、2段目＝項目）。項目のセルは記号で、照合明細の該当行へのリンク。"""
-    name = CHECK_SHEET
-    frame.to_excel(writer, sheet_name=name, index=False, header=False, startrow=2)
-    ws = writer.sheets[name]
-    n_keys = len(CHECK_KEYS)
-    for col, key in enumerate(CHECK_KEYS):
-        ws.merge_range(0, col, 1, col, key, header_fmt)
-        width = max([display_width(key)] + [display_width(_cell_text(v)) for v in frame[key]]) + 2
-        ws.set_column(col, col, min(width, 24))
-    first = {}
-    for k, (group, item) in enumerate(ITEMS):
-        col = n_keys + k
-        first.setdefault(group, [col, col])[1] = col
-        ws.write(1, col, item, header_fmt)
-        ws.set_column(col, col, max(display_width(item) + 2, 8))
-    for group, (c0, c1) in first.items():
-        if c0 == c1:
-            ws.write(0, c0, group, header_fmt)
-        else:
-            ws.merge_range(0, c0, 0, c1, group, header_fmt)
-    links = len(result['rows']) * len(ITEM_COLUMNS) <= _MAX_LINKS
-    for i, r in enumerate(result['rows']):
-        for k, col_name in enumerate(ITEM_COLUMNS):
-            symbol, col, row = r['cells'][col_name], n_keys + k, 2 + i
-            fmt = sym_fmts[symbol]
-            if links:
-                ws.write_url(row, col, f"internal:'{DETAIL_SHEET}'!A{r['links'][col_name] + 2}", fmt, string=symbol)
-            else:
-                ws.write(row, col, symbol, fmt)
-    ws.freeze_panes(2, 3)
-    if len(frame):
-        ws.autofilter(1, 0, 1 + len(frame), len(frame.columns) - 1)

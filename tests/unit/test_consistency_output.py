@@ -11,7 +11,10 @@ import pytest
 
 from model import consistency_output as out
 from model.cable_compare import compare_extracts
-from model.consistency import ITEM_COLUMNS, ITEMS, check_consistency
+from model.checks import items as ITEMS_MODULE
+from model.checks.items import ITEM_COLUMNS, ITEMS, item_label
+from model.consistency import check_consistency
+from model.symbols import SYMBOLS
 from model.consistency_output import (
     BASIC_SHEET_NAMES, DETAIL_COLUMNS, FIXED_SHEET_NAMES, build_workbook, preview_sheets, summary_frame,
 )
@@ -127,7 +130,6 @@ def test_summary_counts_symbols_per_item_and_drawing_kinds():
 
 def test_links_point_at_the_detail_row_of_the_same_item():
     """各セルのリンク先（照合明細の通し番号。結果のデータ `links`）は、同じ項目の根拠の行（線番設定表だけ3行の先頭）。"""
-    from model.consistency import item_label
     result = make_result()
     for row in result['rows']:
         for col_name in ITEM_COLUMNS:
@@ -432,19 +434,18 @@ def test_every_item_has_a_summary_row(item):
 
 
 def test_legend_sheet_explains_every_symbol_item_and_basis_word():
-    """守るもの: 「記号の説明」は Summary の次（末尾）にあり、全記号・全項目・全根拠語（consistency.B_*）の説明を載せる（項目や語を足したときの漏れを検出する）。"""
-    from model import consistency as C
+    """守るもの: 「記号の説明」は Summary の次（末尾）にあり、全記号・全項目・全根拠語（`checks/items.py` の `B_*`）の説明を載せる（項目や語を足したときの漏れを検出する）。"""
     sheets = dict(preview_sheets(make_result()))
     assert list(sheets)[-2:] == ['Summary', '記号の説明']
     frame = sheets['記号の説明']
     assert list(frame.columns) == ['区分', '項目', '記号・語', '意味・条件', 'Excel のセル色', 'viewer の文字色']
-    symbols = frame[(frame['区分'] == '記号') & frame['記号・語'].isin(C.SYMBOLS)]
-    assert symbols['記号・語'].tolist() == C.SYMBOLS
+    symbols = frame[(frame['区分'] == '記号') & frame['記号・語'].isin(SYMBOLS)]
+    assert symbols['記号・語'].tolist() == SYMBOLS
     # viewer の色は Excel のセル色に対応（○緑・△黄・×赤・？青・－紫）
     assert dict(zip(symbols['記号・語'], symbols['viewer の文字色'])) == {'○': '緑', '△': '黄', '×': '赤', '？': '青', '－': '紫'}
-    assert set(frame[frame['区分'] == '項目の判定']['項目']) == set(C.ITEM_COLUMNS)
+    assert set(frame[frame['区分'] == '項目の判定']['項目']) == set(ITEM_COLUMNS)
     words = set(frame[frame['区分'] == '判断根拠の語']['記号・語'])
-    assert words == {getattr(C, n) for n in dir(C) if n.startswith('B_') and isinstance(getattr(C, n), str)}
+    assert words == {getattr(ITEMS_MODULE, n) for n in dir(ITEMS_MODULE) if n.startswith('B_') and isinstance(getattr(ITEMS_MODULE, n), str)}
     rules = frame[frame['区分'] == '項目の判定']
     assert rules['意味・条件'].str.len().gt(0).all()
     # Excel のセル色（記号の列）が書かれている

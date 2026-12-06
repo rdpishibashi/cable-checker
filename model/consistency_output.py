@@ -17,12 +17,14 @@ import pandas as pd
 
 from . import cable_list_table, legend
 from .cable_compare import count_rows
-from .consistency import (ITEM_COLUMNS, ITEMS, KIND_FAB, KIND_LIST, KIND_SCHEMATIC, KIND_WIRE, NA, SEP, SET_393,
-                          SET_405, SYMBOLS, drawing_relations, fab_drawings_by_cable, pattern_resolutions)
-from .cable_extractor import CABLE_BODY
-from .cell_values import codes as _codes, values as _values
+from .cell_values import SEP, codes as _codes, values as _values
+from .checks.items import ITEM_COLUMNS, ITEMS
+from .consistency import drawing_relations
+from .drawing_analysis import wno_cable_numbers
+from .drawing_kinds import KIND_FAB, KIND_LIST, KIND_SCHEMATIC, KIND_WIRE, SET_393, SET_405
 from .excel_output import display_width
-from .symbols import EXCEL_COLORS, NG, UNREAD, VIEWER_COLORS, WEAK, worst
+from .patterns import fab_drawings_by_cable, pattern_resolutions
+from .symbols import EXCEL_COLORS, NG, SYMBOLS, UNREAD, VIEWER_COLORS, WEAK, worst
 from .wire_number_table import split_unit_terminal
 
 EXCEL_FILENAME = 'cable_consistency.xlsx'
@@ -307,9 +309,8 @@ def pattern_frame(result):
 
 
 def _wno_cables(rows):
-    """一覧表・線番設定表の行の「W No.」（ケーブル番号）欄にあるユニークなケーブル番号の数（`consistency.table_cables` と同じく `CABLE_BODY` に完全一致する番号だけ）。"""
-    body = re.compile(CABLE_BODY)
-    return len({c for r in rows for c in _values(r.get('ケーブル番号')) if body.fullmatch(c)})
+    """一覧表・線番設定表の行の「W No.」（ケーブル番号）欄にあるユニークなケーブル番号の数（`table_cables` と同じ `wno_cable_numbers`）。"""
+    return len(wno_cable_numbers(rows))
 
 
 _FAB_TITLE = re.compile('ケ[ーｰ\\-‐−–—]ブル製作図')                    # `ケ－ブル製作図`（長音が全角ハイフン）も NFKC 後の `-` で受ける

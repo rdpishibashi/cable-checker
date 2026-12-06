@@ -11,7 +11,9 @@
 from typing import Dict, List, Optional
 
 from .symbols import OK, RELATED, rank
-from .consistency import SET_405, wire_pattern_regex
+from .drawing_kinds import SET_405
+from .highlights import marks_of
+from .patterns import wire_pattern_regex
 from .schematic_reader import find_references
 
 ROLE_SCHEMATIC = '展開接続図'
@@ -27,11 +29,6 @@ def cables_in(result, drawing_number: str) -> List[str]:
         if r['drawing_number'] == drawing_number:
             return sorted({c['cable'] for c in r['cables']})
     return []
-
-
-def _mark(drawing, refs, symbol, item):
-    return [{'drawing': drawing, 'anchor': ref, 'text': text, 'symbol': symbol, 'item': item}
-            for text, ref in refs or [] if ref is not None]
 
 
 def _all_refs(refs_by_col):
@@ -104,11 +101,11 @@ def focus(result, cable: str, drawing_number: str) -> List[dict]:
         ld = by_name.get(f['list'])
         lrow = next((x for x in ld['list_rows'] if x['行'] == f['row']), None) if ld else None
         if lrow:
-            add(ROLE_LIST, f['list'], _mark(f['list'], _all_refs(lrow.get('_refs')), RELATED, '関連'))
+            add(ROLE_LIST, f['list'], marks_of(f['list'], _all_refs(lrow.get('_refs')), RELATED, '関連'))
         for dn, table, rno in f['mine']:
             wr = _wire_row(by_name[dn], table, rno)
             if wr:
-                add(ROLE_WIRE, dn, _mark(dn, _all_refs(wr.get('_refs')), RELATED, '関連'))
+                add(ROLE_WIRE, dn, marks_of(dn, _all_refs(wr.get('_refs')), RELATED, '関連'))
         for dn in f['fabs']:
             add(ROLE_FAB, dn, [])
         if f['schematic']:
@@ -120,24 +117,24 @@ def focus(result, cable: str, drawing_number: str) -> List[dict]:
             continue
         for occ in s['occurrences']:
             if occ['cable'] == cable:
-                add(ROLE_SCHEMATIC, dn, _mark(dn, _occurrence_refs(occ), RELATED, '関連'))
+                add(ROLE_SCHEMATIC, dn, marks_of(dn, _occurrence_refs(occ), RELATED, '関連'))
                 # そのケーブル番号のラベルはすべて ○（照合に使わない出現も。`]` 形の記号の `#1780` のように、ラベルがあるのに色が付かないのを避ける。
                 # 照合に使った出現のラベルに × などの重い記号が付いていれば、そちらが勝つ）
-                add(ROLE_SCHEMATIC, dn, _mark(dn, [(cable, occ.get('_label_ref'))], OK, '図面の対応｜展開接続図'))
+                add(ROLE_SCHEMATIC, dn, marks_of(dn, [(cable, occ.get('_label_ref'))], OK, '図面の対応｜展開接続図'))
     # 一覧表に無いケーブル: 線番設定表の行（ケーブル番号の文字を×、他は関連）・展開接続図の出現（ラベルを×）
     if any(not r['一覧表の図番'] for r in rows):
         for d in result['drawings']:
             for wr in d['wire_rows']:
                 if cable in [c.strip() for c in str(wr.get('ケーブル番号', '')).split('|')]:
                     refs = wr.get('_refs', {})
-                    add(ROLE_WIRE, d['drawing_number'], _mark(d['drawing_number'], _all_refs(refs), RELATED, '関連'))
-                    add(ROLE_WIRE, d['drawing_number'], _mark(d['drawing_number'], refs.get('ケーブル番号'), '×', '図面の対応｜一覧表'))
+                    add(ROLE_WIRE, d['drawing_number'], marks_of(d['drawing_number'], _all_refs(refs), RELATED, '関連'))
+                    add(ROLE_WIRE, d['drawing_number'], marks_of(d['drawing_number'], refs.get('ケーブル番号'), '×', '図面の対応｜一覧表'))
             s = d.get('schematic')
             if s and d['drawing_number'] in (drawing_number, *picked):
                 for occ in s['occurrences']:
                     if occ['cable'] == cable:
                         add(ROLE_SCHEMATIC, d['drawing_number'],
-                            _mark(d['drawing_number'], [(cable, occ.get('_label_ref'))], '×', '図面の対応｜一覧表'))
+                            marks_of(d['drawing_number'], [(cable, occ.get('_label_ref'))], '×', '図面の対応｜一覧表'))
 
     sections = []
     for role in (ROLE_SCHEMATIC, ROLE_LIST, ROLE_WIRE, ROLE_FAB):

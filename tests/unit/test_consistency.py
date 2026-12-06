@@ -12,8 +12,14 @@ import os
 import pytest
 
 from model import consistency as C
+from model import drawing_analysis as DA
+from model import patterns as PT
+from model.drawing_kinds import KIND_SCHEMATIC
 from model.cable_list_table import FIELDS
-from model.consistency import ITEM_COLUMNS, NA, NG, OK, UNREAD, WEAK, check_consistency, item_column
+from model.cell_values import item_column
+from model.checks.items import ITEM_COLUMNS
+from model.consistency import check_consistency
+from model.symbols import NA, NG, OK, SEVERITY, SYMBOLS, UNREAD, WEAK
 
 CABLE = 'M65206'
 LIST_NAME, FAB_NAME, WIRE_NAME, SCH_NAME = 'EE6892-365-61C', 'EE3298-534-07D', 'EE3298-634-07E', 'EE6892-610-01B'
@@ -325,13 +331,13 @@ def test_table_cables_use_the_w_no_column_of_list_and_wire_tables_only():
     1セルの複数値・備考の引き継ぎ・M/C 以外の番号の除外を守る。それ以外の図面は文字抽出のまま。"""
     extract = {'drawing_number': 'X', 'cables': [{'cable': 'M06004', 'remark': ''}, {'cable': 'M06004B', 'remark': 'R'}, {'cable': 'M39525', 'remark': ''}]}
     drawing_ = drawing('X', kinds=['線番設定表'], wire_rows=[wire_row(cable='M06004B'), wire_row(cable='M39525 | M39946'), wire_row(cable='X03110')])
-    got = C.table_cables(extract, drawing_)
+    got = DA.table_cables(extract, drawing_)
     assert got['cables'] == [{'cable': 'M06004B', 'remark': 'R'}, {'cable': 'M39525', 'remark': ''}, {'cable': 'M39946', 'remark': ''}]
     assert extract['cables'][0]['cable'] == 'M06004'                    # 元は変えない
     both = drawing('X', kinds=['ケーブル一覧表', '線番設定表'], list_rows=[list_row(ケーブル番号='M65206')], wire_rows=[wire_row(cable='C10021')])
-    assert [c['cable'] for c in C.table_cables(extract, both)['cables']] == ['C10021', 'M65206']
+    assert [c['cable'] for c in DA.table_cables(extract, both)['cables']] == ['C10021', 'M65206']
     for kinds in (['ケーブル製作図'], []):
-        assert C.table_cables(extract, drawing('X', kinds=kinds, wire_rows=[wire_row(cable='M11111')])) is extract
+        assert DA.table_cables(extract, drawing('X', kinds=kinds, wire_rows=[wire_row(cable='M11111')])) is extract
 
 
 def test_wire_table_row_with_two_cable_numbers_counts_for_both():
@@ -1334,7 +1340,7 @@ def test_occurrences_are_assigned_to_rows_as_a_whole_not_first_come_first_served
 # ---------------------------------------------------------------- 展開接続図の読み取り（2段目）と補助
 
 def test_pattern_resolutions_include_the_schematic_patterns():
-    rows = C.pattern_resolutions(with_schematic(build()))
+    rows = PT.pattern_resolutions(with_schematic(build()))
     (hit,) = [r for r in rows if (r['図面種別'], r['参照元図面種別']) == ('展開接続図', '一覧表')]
     assert hit['パターン'] == 'EE****-610-**' and hit['当たった図面'] == SCH_NAME and hit['件数'] == 1
 
@@ -1350,7 +1356,7 @@ def test_pattern_resolutions_include_references_written_in_the_schematic():
         {'pattern': '-405-08', 'text': 'to POWER LINE (-405-08)'}, {'pattern': '-405-08', 'text': 'XRLS1 (-405-08)'},
         {'pattern': '-300-01', 'text': 'DO21-24 (-300-01 1/2)'}]
     ds.append(drawing(REF_TARGET, set='405'))
-    rows = {r['パターン']: r for r in C.pattern_resolutions(ds) if r['参照元図面種別'] == REF}
+    rows = {r['パターン']: r for r in PT.pattern_resolutions(ds) if r['参照元図面種別'] == REF}
     assert list(rows) == ['-405-08', '-300-01']                   # 同じパターンは1行（備考に参照元の文字をまとめる）
     hit = rows['-405-08']
     assert (hit['参照元の図番'], hit['当たった図面'], hit['件数']) == (SCH_NAME, REF_TARGET, 1)
@@ -1366,7 +1372,7 @@ def test_references_are_read_only_from_schematics_and_do_not_change_the_check():
     by_name(ds, SCH_NAME)['schematic']['refs'] = [{'pattern': '-405-08', 'text': 'to X (-405-08)'}]
     ds.append(drawing(REF_TARGET, set='405'))
     plain.append(drawing(REF_TARGET, set='405'))
-    assert not [r for r in C.pattern_resolutions(plain) if r['参照元図面種別'] == REF]    # refs が無い・読んでいない図面からは出ない
+    assert not [r for r in PT.pattern_resolutions(plain) if r['参照元図面種別'] == REF]    # refs が無い・読んでいない図面からは出ない
     a, b = check_consistency(plain), check_consistency(ds)
     assert (a['rows'], a['details'], a['wires']) == (b['rows'], b['details'], b['wires'])
     assert a['unused'] == b['unused'] == [REF_TARGET]            # 参照で指されただけの図面は「使っていない」のまま
@@ -1375,7 +1381,7 @@ def test_references_are_read_only_from_schematics_and_do_not_change_the_check():
 def test_schematic_targets_are_only_drawings_pointed_at_by_the_list(monkeypatch):
     ds = with_schematic(build())
     ds.append(drawing('EE7777-700-01A', set='405'))
-    assert C.schematic_targets(ds) == [SCH_NAME]
+    assert PT.schematic_targets(ds) == [SCH_NAME]
 
 
 def test_patterns_are_resolved_inside_their_own_set_of_drawings():
@@ -1386,8 +1392,8 @@ def test_patterns_are_resolved_inside_their_own_set_of_drawings():
     ds.append(drawing('EE3298-610-03A', kinds=['ケーブル製作図']))
     ds.append(drawing('EE3298-610-04A', kinds=['ケーブル一覧表']))
     ds.append(drawing('EE9999-534-07A', set='405'))          # 一覧表の製作図パターン EE****-534-07 に名前が合う 405 の図面
-    assert C.schematic_targets(ds) == [SCH_NAME]
-    rows = C.pattern_resolutions(ds)
+    assert PT.schematic_targets(ds) == [SCH_NAME]
+    rows = PT.pattern_resolutions(ds)
     (sch,) = [r for r in rows if (r['図面種別'], r['参照元図面種別']) == ('展開接続図', '一覧表')]
     assert (sch['件数'], sch['当たった図面']) == (1, SCH_NAME)
     (fab,) = [r for r in rows if (r['図面種別'], r['参照元図面種別'], r['パターン']) == ('製作図', '一覧表', 'EE****-534-07')]
@@ -1415,24 +1421,24 @@ def test_analyze_uploads_reads_each_set_its_own_way_and_the_schematics_in_a_last
         calls.append(('405', name, title))
         return {'title': 't', 'error': '', 'no_text': False, 'region_error': '', 'occurrences': []}
 
-    monkeypatch.setattr(C, 'analyze_drawing', fake_analyze)
-    monkeypatch.setattr(C, 'analyze_schematic', fake_schematic)
-    monkeypatch.setattr(C, 'extract_cables', fake_extract)
+    monkeypatch.setattr(DA, 'analyze_drawing', fake_analyze)
+    monkeypatch.setattr(DA, 'analyze_schematic', fake_schematic)
+    monkeypatch.setattr(DA, 'extract_cables', fake_extract)
     progress = []
     items_405 = [(f'{n}.dxf', b'x') for n in (SCH_NAME, 'EE7777-700-01A')]
     items_393 = [(f'{n}.dxf', b'x') for n in (LIST_NAME, 'EE8888-800-01A')]
-    drawings, extracts, errors = C.analyze_uploads(items_405, items_393, progress=lambda *a: progress.append(a))
+    drawings, extracts, errors = DA.analyze_uploads(items_405, items_393, progress=lambda *a: progress.append(a))
     assert errors == [] and calls == [('393', LIST_NAME), ('393', 'EE8888-800-01A'), ('405', SCH_NAME, fake_extract(None, SCH_NAME)['title'])]
     assert {d['drawing_number']: d['set'] for d in drawings} == {
         LIST_NAME: '393', 'EE8888-800-01A': '393', SCH_NAME: '405', 'EE7777-700-01A': '405'}
     sch = by_name(drawings, SCH_NAME)
-    assert sch['schematic']['title'] == 't' and C.KIND_SCHEMATIC in sch['kinds']
+    assert sch['schematic']['title'] == 't' and KIND_SCHEMATIC in sch['kinds']
     assert by_name(drawings, 'EE7777-700-01A')['schematic'] is None       # 一覧表が指さない 405 は読まない
     assert [r['drawing_number'] for r in extracts['405']] == [SCH_NAME, 'EE7777-700-01A']     # 図番順
     assert [r['drawing_number'] for r in extracts['393']] == [LIST_NAME, 'EE8888-800-01A']
     # 405 は1つのファイルの中で抽出と展開接続図の読み取りを続けて行う（DXF の解析を1回にする）。段階は、読む図面は「展開接続図の読み取り」、そうでなければ「抽出」
-    assert progress == [(0, 2, f'{LIST_NAME}.dxf', C.PHASE_DRAWINGS), (1, 2, 'EE8888-800-01A.dxf', C.PHASE_DRAWINGS),
-                        (0, 2, f'{SCH_NAME}.dxf', C.PHASE_SCHEMATIC), (1, 2, 'EE7777-700-01A.dxf', C.PHASE_EXTRACT)]
+    assert progress == [(0, 2, f'{LIST_NAME}.dxf', DA.PHASE_DRAWINGS), (1, 2, 'EE8888-800-01A.dxf', DA.PHASE_DRAWINGS),
+                        (0, 2, f'{SCH_NAME}.dxf', DA.PHASE_SCHEMATIC), (1, 2, 'EE7777-700-01A.dxf', DA.PHASE_EXTRACT)]
 
 
 def test_analyze_uploads_keeps_going_when_a_file_or_a_schematic_fails(monkeypatch):
@@ -1451,10 +1457,10 @@ def test_analyze_uploads_keeps_going_when_a_file_or_a_schematic_fails(monkeypatc
     def boom(path, name, title=None, doc=None):
         raise RuntimeError('broken schematic')
 
-    monkeypatch.setattr(C, 'analyze_drawing', analyze)
-    monkeypatch.setattr(C, 'extract_cables', extract)
-    monkeypatch.setattr(C, 'analyze_schematic', boom)
-    drawings, extracts, errors = C.analyze_uploads(
+    monkeypatch.setattr(DA, 'analyze_drawing', analyze)
+    monkeypatch.setattr(DA, 'extract_cables', extract)
+    monkeypatch.setattr(DA, 'analyze_schematic', boom)
+    drawings, extracts, errors = DA.analyze_uploads(
         [(f'{SCH_NAME}.dxf', b'x'), ('EE0002-405-01A.dxf', b'x')],
         [(f'{LIST_NAME}.dxf', b'x'), ('EE0001-393-01A.dxf', b'x')])
     assert sorted(d['drawing_number'] for d in drawings) == sorted([LIST_NAME, SCH_NAME])
@@ -1465,19 +1471,19 @@ def test_analyze_uploads_keeps_going_when_a_file_or_a_schematic_fails(monkeypatc
 
 def test_schematic_without_text_marks_the_drawing_as_having_no_text(monkeypatch):
     """守るもの: 展開接続図として読んだ結果が「文字が無い」なら、図面の no_text が立つ（画面の警告・Summary の「文字の無い図面」に出る）。"""
-    monkeypatch.setattr(C, 'analyze_drawing', lambda path, name, doc=None: drawing(
+    monkeypatch.setattr(DA, 'analyze_drawing', lambda path, name, doc=None: drawing(
         name, list_rows=[list_row(接続図パターン='EE****-610-**')]))
-    monkeypatch.setattr(C, 'extract_cables', fake_extract)
-    monkeypatch.setattr(C, 'analyze_schematic', lambda path, name, title=None, doc=None: {
+    monkeypatch.setattr(DA, 'extract_cables', fake_extract)
+    monkeypatch.setattr(DA, 'analyze_schematic', lambda path, name, title=None, doc=None: {
         'title': '', 'error': '', 'no_text': True, 'region_error': '', 'occurrences': [], 'refs': []})
-    drawings, _extracts, errors = C.analyze_uploads([(f'{SCH_NAME}.dxf', b'x')], [(f'{LIST_NAME}.dxf', b'x')])
+    drawings, _extracts, errors = DA.analyze_uploads([(f'{SCH_NAME}.dxf', b'x')], [(f'{LIST_NAME}.dxf', b'x')])
     assert errors == [] and by_name(drawings, SCH_NAME)['no_text'] and not by_name(drawings, LIST_NAME)['no_text']
 
 
 def test_run_check_adds_extracts_and_the_cable_comparison_to_the_result(monkeypatch):
     """守るもの: run_check は照合の結果に、抽出結果（セットごと）とケーブル番号の比較（全体）を足す。405 だけでも動く。"""
-    monkeypatch.setattr(C, 'analyze_drawing', lambda path, name, doc=None: drawing(name))
-    monkeypatch.setattr(C, 'extract_cables', lambda path, name, doc=None: {
+    monkeypatch.setattr(DA, 'analyze_drawing', lambda path, name, doc=None: drawing(name))
+    monkeypatch.setattr(DA, 'extract_cables', lambda path, name, doc=None: {
         'drawing_number': os.path.splitext(name)[0], 'title': 'T', 'subtitle': '',
         'cables': [{'cable': 'M39001', 'remark': ''}]})
     result, errors = C.run_check([(f'{SCH_NAME}.dxf', b'x')], [('EE0001-393-01A.dxf', b'x')])
@@ -1491,7 +1497,7 @@ def test_run_check_adds_extracts_and_the_cable_comparison_to_the_result(monkeypa
 
 
 def test_symbol_severity_order_is_x_then_unread_then_weak_then_ok_then_na():
-    ordered = sorted(C.SYMBOLS, key=lambda s: C.SEVERITY[s], reverse=True)
+    ordered = sorted(SYMBOLS, key=lambda s: SEVERITY[s], reverse=True)
     assert ordered == [NG, UNREAD, WEAK, OK, NA]
 
 

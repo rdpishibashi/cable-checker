@@ -265,6 +265,49 @@ def test_index_kind_of_a_drawing_without_a_read_kind_comes_from_its_title(drawin
     assert out._index_cable_counts(drawing, ext)[0] == '線番設定表'
 
 
+@pytest.mark.parametrize('kinds, title, subtitle, expect', [
+    (['ケーブル製作図'], 'ケ－ブル製作図', '', {'タイトル': 'ケーブル製作図'}),                                   # 長音が全角ハイフン（NFKC で `-`）＝文字コードの違い
+    (['ケーブル製作図'], 'ケーブル製作図', '', {}),
+    (['展開接続図'], 'ELECTRICAL SCHEMATIC DAGRAM', 'ＥＴＨＥＲＣＡＴ（Ｒ１）', {'タイトル': 'ELECTRICAL SCHEMATIC DIAGRAM'}),
+    (['展開接続図'], 'ＥＬＥＣＴＲＩＣＡＬ　ＳＣＨＥＭＡＴＩＣ　ＤＩＡＧＲＡＭ', '', {}),                       # 全角・半角の違いは誤記にしない
+    (['展開接続図'], 'electrical schematic diagram', '', {'タイトル': 'ELECTRICAL SCHEMATIC DIAGRAM'}),     # 大文字小文字は文字コードが違う
+    (['展開接続図'], 'SYSTEM INTERLOCK', '', {}),                                                            # 似ていない別の文言は誤記ではない
+    (['ケーブル一覧表'], 'ＣＩＲＣＵＬＡＴＯＲ', 'ケ－ブル一覧表', {'サブタイトル': 'ケーブル一覧表'}),             # 一覧表のタイトルは自由。サブタイトルだけ決まっている
+    (['線番設定表'], '線番設定表', '', {}),
+    (['線番設定表'], '線番設定', '', {'タイトル': '線番設定表'}),
+    (['その他'], 'ケ－ブル製作図', '', {}),                                                                  # 種類が決まらない図面は見ない
+])
+def test_index_misspellings_are_texts_that_differ_in_code_but_look_like_the_expected_wording(kinds, title, subtitle, expect):
+    """守るもの（ユーザー指示 2026-12-06）: 図面一覧のタイトル・サブタイトルで、図面の種類ごとに決まった文言と文字コードが一致しないもの（`DAGRAM`・長音が全角ハイフン）は誤記。
+    全角・半角の違いは除く（NFKC）。似ていない別の文言（`SYSTEM INTERLOCK`）は誤記にしない。"""
+    assert out.index_misspellings(kinds, title, subtitle) == expect
+
+
+def test_index_sheet_marks_misspelled_title_and_subtitle_in_red_and_says_so_in_the_remark():
+    """守るもの（ユーザー指示 2026-12-06）: 誤記のあるタイトル・サブタイトルのセルは赤字（背景なし）にし、備考に `タイトルの誤記（実際 → 正しい文言）` と書く
+    （照合に使っていない・文字が無いなどの備考と並べる）。プレビューと Excel は同じ色（`sheet_colors()`）。誤記の無い行は変えない。"""
+    result = make_result()
+    result['extracts']['405'][0]['title'] = 'ELECTRICAL SCHEMATIC DAGRAM'
+    for e in result['extracts']['393']:
+        if e['drawing_number'] == LIST_NAME:
+            e['subtitle'] = 'ケ－ブル一覧表'
+    index = dict(preview_sheets(result))[out.INDEX_SHEET]
+    sch = index[index['図番'] == SCH_NAME].iloc[0]
+    lst = index[index['図番'] == LIST_NAME].iloc[0]
+    assert sch['備考'] == 'タイトルの誤記（ELECTRICAL SCHEMATIC DAGRAM → ELECTRICAL SCHEMATIC DIAGRAM）'
+    assert lst['備考'] == 'サブタイトルの誤記（ケ－ブル一覧表 → ケーブル一覧表）'
+    assert (index['備考'] != '').sum() == 3                                            # 誤記の2行と、照合に使っていない図面1行
+    colors = out.sheet_colors(out.INDEX_SHEET, index)
+    assert colors == {(list(index['図番']).index(SCH_NAME), 'タイトル'): out.RED_TEXT, (list(index['図番']).index(LIST_NAME), 'サブタイトル'): out.RED_TEXT}
+    ws = openpyxl.load_workbook(io.BytesIO(build_workbook(result)))[out.INDEX_SHEET]
+    for (i, column), (background, font) in colors.items():
+        cell = ws.cell(row=i + 2, column=list(index.columns).index(column) + 1)
+        assert background is None and not cell.fill.fill_type and cell.font.color.rgb[-6:] == font[1:]
+    from view.preview_layout import style_frame
+    html = style_frame(index, colors).to_html()                                       # プレビューも赤字（背景なし）
+    assert 'color: #FF0000' in html and 'background-color' not in html and html.count('_col2') + html.count('_col3') >= 2
+
+
 def test_index_cable_count_per_kind_unique_w_no_fab_tables_other_and_several_kinds():
     """守るもの（ユーザー指示 2026-12-06）: 線番設定表・ケーブル一覧表のケーブル数は W No. 欄のユニークなケーブル番号の数（同じ番号の複数行は1つ。`CABLE_BODY` に合わない `X03110` は数えない）。
     製作図は表の数。種類なしは `その他`（抽出結果のユニークな番号の数）。複数の種類を持つ図面は、種類ごとに改行で並べる。"""

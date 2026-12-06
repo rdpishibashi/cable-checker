@@ -8,6 +8,7 @@
 画面の「分析結果プレビュー」と Excel は同じ `preview_sheets()` から作る（別実装にしない）。
 記号の色は他の比較ツールと同じ薄い配色（○＝薄い緑、△＝薄い黄、×＝薄いピンク、？＝薄い青、－＝色なし）。
 """
+import difflib
 import io
 import re
 import unicodedata
@@ -69,6 +70,12 @@ CABLE_DRAWINGS_COLOR_NOTE = [
     '不備の欄の色：赤（ピンク地に赤い文字）＝記載内容に不備・不整合がある／黄＝記載内容に曖昧な点がある（根拠が弱い一致）／'
     '青＝図面から読み取れず、図面での確認が必要',
 ]
+
+# 図面一覧のタイトル・サブタイトルの誤記（赤字）。タイトル・サブタイトルは図面の種類ごとに決まった文言がある（図面の種類 → 正しい文言）
+RED_TEXT = (None, '#FF0000')                                                  # 背景なしの赤字（sheet_colors の (背景, 文字)。背景が None なら塗らない）
+TITLE_EXPECTED = {KIND_SCHEMATIC: 'ELECTRICAL SCHEMATIC DIAGRAM', KIND_FAB: 'ケーブル製作図', KIND_WIRE: '線番設定表'}
+SUBTITLE_EXPECTED = {KIND_LIST: 'ケーブル一覧表'}
+MISSPELLING_MIN_RATIO = 0.8                                                   # 正しい文言とこれ以上似ているものだけ誤記とみなす（別の文言は誤記ではない）
 
 SUMMARY_COLUMNS = ['項目', *SYMBOLS, '件数']
 DETAIL_COLUMNS = ['ケーブル番号', '一覧表の図番', '一覧表の行', '項目', '判定', '一覧表の値', '線番設定表の値', '製作図の値',
@@ -323,6 +330,29 @@ def _kind_from_title(drawing_set, extract):
     return None
 
 
+def _text_key(text):
+    """文言の比較用: NFKC（全角・半角の違いを無くす）・空白の連続を1つに。大文字小文字・長音とハイフンなど、文字コードの違いは残す。"""
+    return re.sub(r'\s+', ' ', unicodedata.normalize('NFKC', text or '')).strip()
+
+
+def index_misspellings(kinds, title, subtitle):
+    """図面一覧のタイトル・サブタイトルの誤記。図面の種類ごとに決まった文言（`TITLE_EXPECTED`・`SUBTITLE_EXPECTED`）と、全角・半角の違いを除いて
+    文字コードが一致せず、かつ似ている（`MISSPELLING_MIN_RATIO`）ものが誤記（`DAGRAM`・長音が全角ハイフンの `ケ－ブル` など）。似ていない別の文言は誤記にしない。
+
+    Args:
+        kinds: 図面の種類のリスト（最初に当てはまるものを使う）。
+    Returns: {'タイトル' または 'サブタイトル': 正しい文言}（誤記のあるものだけ）。"""
+    found = {}
+    for column, text, expected_by_kind in (('タイトル', title, TITLE_EXPECTED), ('サブタイトル', subtitle, SUBTITLE_EXPECTED)):
+        expected = next((expected_by_kind[k] for k in kinds if k in expected_by_kind), None)
+        if not expected or not text:
+            continue
+        key = _text_key(text)
+        if key != _text_key(expected) and difflib.SequenceMatcher(None, key.upper(), _text_key(expected).upper()).ratio() >= MISSPELLING_MIN_RATIO:
+            found[column] = expected
+    return found
+
+
 def _index_kinds(drawing, extract):
     """図面一覧の「図面の種類」の並び（`INDEX_KIND_ORDER` の順）。読み取りの種類が無ければタイトルから（`_kind_from_title`）、それも無ければ `その他`。"""
     kinds = list(drawing['kinds']) or [k for k in (_kind_from_title(drawing.get('set'), extract),) if k]
@@ -351,6 +381,8 @@ def index_frame(result):
         e = extracts[(d['set'], d['drawing_number'])]
         remark = [x for x, on in (('文字が無い', d['no_text']), ('照合に使っていない', d['drawing_number'] in unused)) if on]
         kinds, count = _index_cable_counts(d, e)
+        for column, expected in index_misspellings(_index_kinds(d, e), e['title'], e['subtitle']).items():
+            remark.append(f"{column}の誤記（{e['title' if column == 'タイトル' else 'subtitle']} → {expected}）")
         first = min((INDEX_KIND_ORDER.index(k) for k in _index_kinds(d, e) if k in INDEX_KIND_ORDER), default=len(INDEX_KIND_ORDER))
         rows.append((first, d['drawing_number'], [kinds, d['drawing_number'], e['title'], e['subtitle'], count, '\n'.join(remark)]))
     return pd.DataFrame([r for _first, _name, r in sorted(rows, key=lambda x: x[:2])], columns=INDEX_COLUMNS)
@@ -476,7 +508,7 @@ def sheet_colors(name, frame, cable_rows=None):
     """シートのセルの色 `{(行の位置〈0 始まり〉, 列名): (背景, 文字)}`。Excel の書き込みとプレビューの色づけが同じものを使う（別実装にしない）。
 
     照合明細: 行ごとに判定の色（薄い緑・黄・ピンク・青。－ は色なし）／ケーブル記載図面: ケーブル番号のセルだけ行の区分の色（図番の列は色なし）、
-    不備の欄は載せた記号のうち最も重いものの色（備考は色なし）／記号の説明: 記号のセルと viewer の文字色のセル。ほかのシートは色なし。"""
+    不備の欄は載せた記号のうち最も重いものの色（備考は色なし）／図面一覧: タイトル・サブタイトルの誤記は赤字（背景なし）／記号の説明: 記号のセルと viewer の文字色のセル。ほかのシートは色なし。"""
     colors = {}
     if name == DETAIL_SHEET:
         for i, symbol in enumerate(frame['判定']):
@@ -489,6 +521,10 @@ def sheet_colors(name, frame, cable_rows=None):
                 symbol = r['defects'].get(k, ('', None))[1]
                 if symbol:
                     colors[(i, k)] = SYMBOL_COLORS[symbol]
+    elif name == INDEX_SHEET:
+        for i, (kinds, title, subtitle) in enumerate(zip(frame['図面の種類'], frame['タイトル'], frame['サブタイトル'])):
+            for column in index_misspellings(kinds.split('\n'), title, subtitle):
+                colors[(i, column)] = RED_TEXT                                      # タイトル・サブタイトルの誤記は赤字
     elif name == LEGEND_SHEET:
         for i, (kind, symbol) in enumerate(zip(frame['区分'], frame['記号・語'])):
             if kind == '記号':
@@ -529,7 +565,7 @@ def build_workbook(result, include_details=True):
             if key not in cache:
                 props = {'valign': 'top'}
                 if color:
-                    props.update(bg_color=color[0], font_color=color[1])
+                    props.update(font_color=color[1], **({'bg_color': color[0]} if color[0] else {}))
                 if wrap:
                     props['text_wrap'] = True
                 if center:

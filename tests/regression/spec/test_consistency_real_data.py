@@ -29,7 +29,7 @@ import pytest
 
 from model import consistency
 from model.consistency import ITEM_COLUMNS, SYMBOLS, analyze_drawing, pattern_resolutions, run_check
-from model.consistency_output import build_workbook, preview_sheets
+from model.consistency_output import build_workbook, preview_sheets, sheet_colors
 from model.legend import legend_rows
 
 LEGEND_ROWS = len(legend_rows())   # 記号の説明は結果に依らない固定の表（行数は内容に追従）
@@ -311,7 +311,13 @@ def test_excel_matches_preview_and_has_all_rows(result):
     fab = index[index['図面の種類'] == 'ケーブル製作図']['ケーブル数']
     assert fab.value_counts().to_dict() == {1: 68, 2: 3, 0: 4}                                  # 0 は表が見つからない製作図（タイトルから種類を決めた3件を含む）
     assert [count(n) for n in ('EE3805-638-01D', 'EE6892-365-61C', 'EE6892-610-01B')] == [82, 17, 17]                   # W No. 欄の番号の数・展開接続図の番号の数（以前と同じ）
-    assert (index['備考'] == '照合に使っていない').sum() == 7 and index[index['備考'] != '照合に使っていない']['備考'].eq('').all()
+    # 備考: 照合に使っていない 7 件。タイトル・サブタイトルの誤記 43 件（ユーザー指示 2026-12-06）= 製作図のタイトル `ケ－ブル製作図`（長音が全角ハイフン）38・
+    # 一覧表のサブタイトル `ケ－ブル一覧表` 4・展開接続図のタイトル `DAGRAM`（EE6892-405-17A。照合に使っていないのと両方）1。誤記のセルは赤字
+    remark = index['備考']
+    assert remark.str.contains('照合に使っていない').sum() == 7 and remark.str.contains('誤記').sum() == 43
+    assert remark.str.startswith('タイトルの誤記（ケ－ブル製作図 → ケーブル製作図）').sum() == 38 and remark.str.startswith('サブタイトルの誤記（ケ－ブル一覧表 → ケーブル一覧表）').sum() == 4
+    assert index[index['図番'] == 'EE6892-405-17A'].iloc[0]['備考'] == '照合に使っていない\nタイトルの誤記（ELECTRICAL SCHEMATIC DAGRAM → ELECTRICAL SCHEMATIC DIAGRAM）'
+    assert (remark == '').sum() == 129 - 7 - 43 + 1 and len(sheet_colors('図面一覧', index)) == 43
     wb = build_workbook(result)
     book = pd.read_excel(io.BytesIO(wb), sheet_name=None, keep_default_na=False)
     assert list(book) == list(sheets)

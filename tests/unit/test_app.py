@@ -205,14 +205,15 @@ def test_cable_drawings_sheet_shows_the_color_note_under_the_sheet_select_and_on
     at = run_app([(SCH_NAME, dxf_bytes(tmp_path, ['W No.M39001']))], filler_393(tmp_path))
     run_check_click(at)
     assert not at.error
-    assert not set(CABLE_DRAWINGS_COLOR_NOTE) & set(values(at.caption))                          # 既定のシート（図面一覧）では出ない
+    note = '　'.join(CABLE_DRAWINGS_COLOR_NOTE)                                                   # 2つの説明は改行せず1つの caption に続ける
+    assert note not in values(at.caption)                                                         # 既定のシート（図面一覧）では出ない
     at.selectbox(key='preview_sheet_check').select('ケーブル記載図面').run()
-    assert set(CABLE_DRAWINGS_COLOR_NOTE) <= set(values(at.caption))
+    assert note in values(at.caption) and values(at.caption).count(note) == 1
     joined = ''.join(CABLE_DRAWINGS_COLOR_NOTE)
     for word in ('緑', '黄', 'ピンク', '赤', '青'):
         assert word in joined
     at.selectbox(key='preview_sheet_check').select('図面の関係').run()
-    assert not set(CABLE_DRAWINGS_COLOR_NOTE) & set(values(at.caption))
+    assert note not in values(at.caption)
 
 
 def test_393_set_with_filler_405_runs_the_consistency_check_without_schematics(tmp_path):

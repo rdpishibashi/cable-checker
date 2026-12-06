@@ -35,7 +35,7 @@ def imports(module):
 
 def test_foundation_modules_do_not_depend_on_the_checks():
     """守るもの: symbols・cell_values・drawing_kinds は照合・出力・viewer・解析のどれにも依存しない（最下層）。"""
-    low = {'consistency', 'highlights', 'consistency_output', 'cable_focus', 'cable_preview', 'legend', 'schematic_reader', 'drawing_analysis', 'patterns', *CHECKS}
+    low = {'consistency', 'highlights', 'consistency_output', 'cable_focus', 'cable_preview', 'legend', 'schematic', 'schematic.reader', 'drawing_analysis', 'drawing_index', 'cable_drawings', 'patterns', *CHECKS}
     for foundation in ('symbols', 'cell_values', 'drawing_kinds'):
         assert not (imports(foundation)[0] & low), foundation
 

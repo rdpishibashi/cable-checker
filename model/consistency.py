@@ -21,7 +21,7 @@
   wire_rows（線番設定表の行。`'_lines'` に接続先ごとの行）, wire_notes（注記の製作図パターン）,
   fab_wire_numbers（製作図の線番の表にある `*n` の n）, fab_notes（注記の線番設定表パターン）,
   fab_texts（図面の全文字。削除済みを除く）, fab_text（その文字を空白なし・大文字でつなげたもの）,
-  fab_conns（製作図の接続の明細）, fab_tables（製作図の表の数＝線で結ばれた左右の表の組の数。図面一覧のケーブル数。`fab_drawing.count_table_groups`）, schematic（展開接続図として読んだ結果。`schematic_reader.analyze_schematic()`）
+  fab_conns（製作図の接続の明細）, fab_tables（製作図の表の数＝線で結ばれた左右の表の組の数。図面一覧のケーブル数。`fab_drawing.count_table_groups`）, schematic（展開接続図として読んだ結果。`schematic.analyze_schematic()`）
 """
 
 from . import highlights

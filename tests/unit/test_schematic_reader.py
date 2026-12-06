@@ -1,4 +1,4 @@
-"""展開接続図（405）の読み取り（model/schematic_reader.py）の単体テスト。合成 DXF を ezdxf でその場で組み立てる。
+"""展開接続図（405）の読み取り（`model/schematic/`）の単体テスト。合成 DXF を ezdxf でその場で組み立てる。
 
 共通の図面（`build()`）: 左右に連結コネクタ（枠＋ピン番号＋コネクタ名）、その間を2本の横の芯線（線番 P021・N244）が通り、
 中ほどのケーブル記号（楕円または長円）を、上から引出線（`W No.M65206`・矢印）が指す。
@@ -7,7 +7,10 @@
 import ezdxf
 import pytest
 
-from model import schematic_reader as sr
+from model.schematic import devices as DV
+from model.schematic import geometry as G
+from model.schematic import reader as RD
+from model.schematic import terminals as TM
 
 CABLE = 'M65206'
 
@@ -71,11 +74,11 @@ def build(tmp_path, symbol='ellipse', extras=None, name='EE0000-405-01A'):
 @pytest.fixture(autouse=True)
 def no_region_analysis(monkeypatch):
     """既定では領域抽出を空にする（合成図面に図面枠が無い）。領域の根拠のテストは自分で差し替える。"""
-    monkeypatch.setattr(sr, 'analyze_dxf_regions', lambda path, cfg, doc=None: {'regions': [], 'minor_regions': []})
+    monkeypatch.setattr(RD, 'analyze_dxf_regions', lambda path, cfg, doc=None: {'regions': [], 'minor_regions': []})
 
 
 def read(path):
-    return sr.analyze_schematic(path, 'EE0000-405-01A')
+    return RD.analyze_schematic(path, 'EE0000-405-01A')
 
 
 def occurrence(result):
@@ -223,7 +226,7 @@ def test_tall_frame_unit_side_point_follows_the_wire_direction_not_the_frame_cen
     （細長い枠は、枠の中心への向きで決めると上下を選び、領域の外の点になる）。左のコネクタ CN1（芯線は右へ出る）の左側の領域が取れる。
     領域は、枠の中心（x=4.5）・名前の文字（y=13.5）を含まず、ユニット側の点（x=-0.6）だけを含む形にしてある。"""
     region = {'polygon': [(-20, -110), (3, -110), (3, 12), (-20, 12)], 'area': 2806.0, 'name_candidates': [(1.0, 'UNIT A')]}
-    monkeypatch.setattr(sr, 'analyze_dxf_regions', lambda path, cfg, doc=None: {'regions': [region], 'minor_regions': []})
+    monkeypatch.setattr(RD, 'analyze_dxf_regions', lambda path, cfg, doc=None: {'regions': [region], 'minor_regions': []})
     wires = by_label(occurrence(read(build_tall(tmp_path))))
     assert wires['P021']['ends']['-']['regions'] == ['UNIT A']
     assert wires['P021']['ends']['+']['regions'] == []
@@ -333,7 +336,7 @@ def test_region_name_candidates_of_every_candidate_are_collected_for_the_end(tmp
     """端末の位置を含む領域の名称候補は、最有力でなくてもすべて集める。含まれない側は空。"""
     region = {'polygon': [(45, -2), (65, -2), (65, 14), (45, 14)], 'area': 320.0,
               'name_candidates': [(1.0, 'ALS1 R1'), (2.0, 'SHIELD COVER')]}
-    monkeypatch.setattr(sr, 'analyze_dxf_regions', lambda path, cfg, doc=None: {'regions': [region], 'minor_regions': []})
+    monkeypatch.setattr(RD, 'analyze_dxf_regions', lambda path, cfg, doc=None: {'regions': [region], 'minor_regions': []})
     wires = by_label(occurrence(read(build(tmp_path))))
     assert wires['P021']['ends']['+']['regions'] == ['ALS1 R1', 'SHIELD COVER']
     assert wires['P021']['ends']['-']['regions'] == []
@@ -342,7 +345,7 @@ def test_region_name_candidates_of_every_candidate_are_collected_for_the_end(tmp
 def test_minor_regions_are_used_too_and_smaller_region_comes_first(tmp_path, monkeypatch):
     big = {'polygon': [(40, -5), (70, -5), (70, 20), (40, 20)], 'area': 750.0, 'name_candidates': [(1.0, 'RACK')]}
     small = {'polygon': [(45, -2), (65, -2), (65, 14), (45, 14)], 'area': 320.0, 'name_candidates': [(1.0, 'DTT01')]}
-    monkeypatch.setattr(sr, 'analyze_dxf_regions', lambda path, cfg, doc=None: {'regions': [big], 'minor_regions': [small]})
+    monkeypatch.setattr(RD, 'analyze_dxf_regions', lambda path, cfg, doc=None: {'regions': [big], 'minor_regions': [small]})
     wires = by_label(occurrence(read(build(tmp_path))))
     assert wires['N244']['ends']['+']['regions'] == ['DTT01', 'RACK']
 
@@ -351,7 +354,7 @@ def test_region_analysis_failure_is_reported_and_reading_continues(tmp_path, mon
     def boom(path, cfg, doc=None):
         raise RuntimeError('x')
 
-    monkeypatch.setattr(sr, 'analyze_dxf_regions', boom)
+    monkeypatch.setattr(RD, 'analyze_dxf_regions', boom)
     result = read(build(tmp_path))
     assert 'RuntimeError' in result['region_error']
     assert len(occurrence(result)['wires']) == 2
@@ -367,7 +370,7 @@ def test_nearby_labels_are_listed_nearest_first_with_distance(tmp_path):
     near = {first: (dist, full) for first, dist, full in nearby}
     assert near['ALS1 R1'][0] == 15.5 and near['ALS1 R1'][1].startswith('ALS1 R1')
     assert [d for _, d, _ in nearby] == sorted(d for _, d, _ in nearby)
-    assert all(d <= sr.NEAR_LABEL_DIST for _, d, _ in nearby)
+    assert all(d <= RD.NEAR_LABEL_DIST for _, d, _ in nearby)
 
 
 def test_device_beyond_the_connector_is_read_by_following_the_wire(tmp_path):
@@ -465,11 +468,11 @@ def test_invisible_cable_label_is_ignored(tmp_path):
     ('', []),
 ])
 def test_find_references_picks_the_drawing_number_part_in_parentheses(text, patterns):
-    assert [r['pattern'] for r in sr.find_references([text])] == patterns
+    assert [r['pattern'] for r in RD.find_references([text])] == patterns
 
 
 def test_find_references_keeps_the_source_text_and_drops_duplicates():
-    refs = sr.find_references(['to POWER LINE\n(-405-08)', 'to POWER LINE (-405-08)', 'XRLS1 (-405-08)'])
+    refs = RD.find_references(['to POWER LINE\n(-405-08)', 'to POWER LINE (-405-08)', 'XRLS1 (-405-08)'])
     assert refs == [{'pattern': '-405-08', 'text': 'to POWER LINE (-405-08)'},
                     {'pattern': '-405-08', 'text': 'XRLS1 (-405-08)'}]
 
@@ -584,8 +587,8 @@ def test_connector_name_is_the_label_centred_over_the_frame_when_two_labels_are_
     _text(msp, 'INPUT', 54.5, 13.5, ap=5)
     path = tmp_path / 'EE0000-405-01A.dxf'
     doc.saveas(path)
-    g, _doc = sr.load(str(path))
-    term = sr.terminal_at(g, sr.axis_rects(g), (50, 5), (1.0, 0.0))
+    g, _doc = G.load(str(path))
+    term = TM.terminal_at(g, TM.axis_rects(g), (50, 5), (1.0, 0.0))
     assert term['connector'] == 'INPUT'
 
 
@@ -605,7 +608,7 @@ def _stacked_frames(tmp_path, vertical=False):
         _text(msp, 'HV INPUT', 454.7, 474, ap=8)
     path = tmp_path / 'EE0000-405-01A.dxf'
     doc.saveas(path)
-    g, _doc = sr.load(str(path))
+    g, _doc = G.load(str(path))
     return g
 
 
@@ -613,16 +616,16 @@ def test_connector_name_above_a_stacked_frame_belongs_to_that_frame_and_the_labe
     """守るもの: コネクタ枠のすぐ上の文字が、さらに上に積まれた別の枠と同じ高さなら、その枠の名前なので採らず、芯線と反対側の同じ高さの文字（CN2）を名前にする
     （以前は CN2 の枠の名前が一段上の `HV INPUT` になり、M65212 の端末1 の機器符号が不整合になった。実図面 EE6892-610-01B）。上の枠は自分の名前を持つ。"""
     g = _stacked_frames(tmp_path)
-    rects = sr.axis_rects(g)
-    assert sr.terminal_at(g, rects, (483, 449.7), (-1.0, 0.0))['connector'] == 'CN2'
-    assert sr.terminal_at(g, rects, (483, 454.7), (-1.0, 0.0))['connector'] == 'HV INPUT'
+    rects = TM.axis_rects(g)
+    assert TM.terminal_at(g, rects, (483, 449.7), (-1.0, 0.0))['connector'] == 'CN2'
+    assert TM.terminal_at(g, rects, (483, 454.7), (-1.0, 0.0))['connector'] == 'HV INPUT'
 
 
 def test_connector_name_beside_a_vertical_wire_frame_is_taken_from_the_opposite_side(tmp_path):
     """守るもの: 縦の芯線でも同じ（積まれた枠＝左に並ぶ枠の名前を採らず、芯線と反対側＝下の同じ横位置の文字を名前にする）。"""
     g = _stacked_frames(tmp_path, vertical=True)
-    rects = sr.axis_rects(g)
-    term = sr.terminal_at(g, rects, (449.7, 483), (0.0, -1.0))
+    rects = TM.axis_rects(g)
+    term = TM.terminal_at(g, rects, (449.7, 483), (0.0, -1.0))
     assert term['connector'] == 'CN2'
 
 
@@ -635,15 +638,15 @@ def test_connector_without_a_label_above_takes_the_label_on_the_opposite_side_bu
     _text(msp, 'FAR', 471, 470, ap=6)
     path = tmp_path / 'EE0000-405-01A.dxf'
     doc.saveas(path)
-    g, _doc = sr.load(str(path))
-    assert sr.terminal_at(g, sr.axis_rects(g), (483, 449.7), (-1.0, 0.0))['connector'] == 'CN15'
+    g, _doc = G.load(str(path))
+    assert TM.terminal_at(g, TM.axis_rects(g), (483, 449.7), (-1.0, 0.0))['connector'] == 'CN15'
     doc2 = ezdxf.new('R2010', setup=True)
     _box(doc2.modelspace(), 477, 447.7, 483, 451.7)
     _text(doc2.modelspace(), 'FAR', 471, 470, ap=6)
     path2 = tmp_path / 'EE0000-405-02A.dxf'
     doc2.saveas(path2)
-    g2, _doc2 = sr.load(str(path2))
-    assert sr.terminal_at(g2, sr.axis_rects(g2), (483, 449.7), (-1.0, 0.0))['connector'] is None
+    g2, _doc2 = G.load(str(path2))
+    assert TM.terminal_at(g2, TM.axis_rects(g2), (483, 449.7), (-1.0, 0.0))['connector'] is None
 
 
 def test_label_above_a_lone_frame_is_still_the_name_even_with_a_label_beside(tmp_path):
@@ -655,8 +658,8 @@ def test_label_above_a_lone_frame_is_still_the_name_even_with_a_label_beside(tmp
     _text(msp, '(BK)', 471, 449.7, ap=6)
     path = tmp_path / 'EE0000-405-01A.dxf'
     doc.saveas(path)
-    g, _doc = sr.load(str(path))
-    assert sr.terminal_at(g, sr.axis_rects(g), (483, 449.7), (-1.0, 0.0))['connector'] == 'CN9'
+    g, _doc = G.load(str(path))
+    assert TM.terminal_at(g, TM.axis_rects(g), (483, 449.7), (-1.0, 0.0))['connector'] == 'CN9'
 
 
 # ---------------------------------------------------------------- コネクタ・端子で途切れたユニットの枠
@@ -688,16 +691,16 @@ def build_gapped_frame(tmp_path, covered=True, name='EE0000-405-01A'):
 def test_frame_with_edges_interrupted_by_a_terminal_circle_connector_and_label_is_a_region(tmp_path):
     """守るもの: 辺が端子の円・コネクタ枠・コネクタ名の文字で途切れたユニットの枠は、閉じた矩形の領域として、枠の辺に近い領域名候補（`MBX2 R1`）を持つ
     （領域抽出は円で途切れた枠を閉じず、機器の箱も見つからないので、以前はユニットが読めなかった。実図面 EE6892-611-01B の MBX2 R1）。"""
-    g, _doc = sr.load(build_gapped_frame(tmp_path))
-    (region,) = sr.gapped_frame_regions(g)
-    assert sr._bbox(region['polygon']) == pytest.approx((0, 0, 40, 80), abs=0.7)
+    g, _doc = G.load(build_gapped_frame(tmp_path))
+    (region,) = DV.gapped_frame_regions(g)
+    assert G.bbox(region['polygon']) == pytest.approx((0, 0, 40, 80), abs=0.7)
     assert [name for _d, name in region['name_candidates']] == ['MBX2 R1']
 
 
 def test_frame_whose_edge_gap_is_not_filled_by_a_device_is_not_a_region(tmp_path):
     """守るもの: 辺の隙間が部品・文字で埋まらない枠（何も無い隙間）は、閉じた領域にしない（無関係な線をつないで枠にしない）。"""
-    g, _doc = sr.load(build_gapped_frame(tmp_path, covered=False))
-    assert sr.gapped_frame_regions(g) == []
+    g, _doc = G.load(build_gapped_frame(tmp_path, covered=False))
+    assert DV.gapped_frame_regions(g) == []
 
 
 def test_plain_closed_rectangle_is_not_returned_as_a_gapped_frame(tmp_path):
@@ -708,8 +711,8 @@ def test_plain_closed_rectangle_is_not_returned_as_a_gapped_frame(tmp_path):
     _text(msp, 'MBX2 R1', 20, 5, ap=5)
     path = tmp_path / 'EE0000-405-01A.dxf'
     doc.saveas(path)
-    g, _doc = sr.load(str(path))
-    assert sr.gapped_frame_regions(g) == []
+    g, _doc = G.load(str(path))
+    assert DV.gapped_frame_regions(g) == []
 
 
 # ---------------------------------------------------------------- シールド（記号の端から伸びる破線）
@@ -832,7 +835,7 @@ def test_two_line_unit_text_is_found_for_a_region_name_candidate_written_with_a_
     """守るもの（実図面 EE6888-639-01A の `TMP CONTR **\\n(EI-R04M)`）: 領域の名称候補は改行を空白にした全文（`TMP CONTR ** (EI-R04M)`）のことがある。
     図面の文字は2行の MTEXT なので、空白にそろえて突き合わせて文字の位置（viewer の強調に使う）を取る。以前は一致せず、位置が空だった。"""
     region = {'polygon': [(-20, -5), (20, -5), (20, 20), (-20, 20)], 'area': 1000.0, 'name_candidates': [(1.0, 'UNIT A ** (X)')]}
-    monkeypatch.setattr(sr, 'analyze_dxf_regions', lambda path, cfg, doc=None: {'regions': [region], 'minor_regions': []})
+    monkeypatch.setattr(RD, 'analyze_dxf_regions', lambda path, cfg, doc=None: {'regions': [region], 'minor_regions': []})
 
     def extras(msp):
         _text(msp, 'UNIT A **\\P(X)', -10, 5)
@@ -860,7 +863,7 @@ def _gapped_frame_doc(word):
 def test_gapped_frame_takes_a_designator_like_word_as_its_name(word, expected):
     """守るもの: 辺が途切れた枠の名称候補には、領域名候補のほか機器符号候補の語（`TMP` のような英字だけの短い名称）も使う。以前は領域名候補だけで、
     `TMP` の枠は名称が無いため領域にならず、端末2 のユニットが読めなかった。どちらにも分類されない文字（`R10`。その他）は候補にしない。"""
-    regions = sr.gapped_frame_regions(sr.collect(_gapped_frame_doc(word)))
+    regions = DV.gapped_frame_regions(G.collect(_gapped_frame_doc(word)))
     assert [[c for _d, c in r['name_candidates']] for r in regions] == ([expected] if expected else [])
 
 
@@ -873,7 +876,7 @@ def test_near_texts_are_the_texts_within_the_radius_of_the_cable_symbol_nearest_
     occ = occurrence(read(build(tmp_path, extras=extras)))
     near = occ['_near_texts']
     texts = [n['text'] for n in near]
-    assert sr.NEAR_TEXT_RADIUS == 100.0 and 'NEARBY' in texts and 'TOOFAR' not in texts
+    assert RD.NEAR_TEXT_RADIUS == 100.0 and 'NEARBY' in texts and 'TOOFAR' not in texts
     assert [n['dist'] for n in near] == sorted(n['dist'] for n in near) and all(n['dist'] <= 100 for n in near)
     assert all(n['anchor'] is not None for n in near)
 
@@ -891,12 +894,12 @@ def test_wire_trace_stops_at_the_edge_of_a_terminal_circle_and_the_circle_gives_
     _text(msp, '-', 18.7, -2.5)
     path = tmp_path / 'EE0000-405-01A.dxf'
     doc.saveas(path)
-    g, _ = sr.load(str(path))
-    grid = sr.Grid(g.segs)
+    g, _ = G.load(str(path))
+    grid = G.Grid(g.segs)
     k = next(i for i, s in enumerate(g.segs) if abs(s.a[1] - s.b[1]) < 0.01 and s.length > 5)
-    ends = {reason for _E, reason, _p in sr.trace_wire(g, grid, k)}
-    traces = sr.trace_wire(g, grid, k)
+    ends = {reason for _E, reason, _p in TM.trace_wire(g, grid, k)}
+    traces = TM.trace_wire(g, grid, k)
     stopped = [(E, p) for E, reason, p in traces if reason == 'circle']
     assert stopped and all(abs(E[0] - 20) < 0.01 and abs(E[1]) < 0.01 and len(p) == 1 for E, p in stopped)      # 縁 (20, 0) で止まり、斜線へ進まない
-    term = sr.circle_terminal(g, stopped[0][0])
+    term = TM.circle_terminal(g, stopped[0][0])
     assert (term['kind'], term['connector'], term['pin']) == ('circle', 'OUTPUT', '-') and ends >= {'circle'}

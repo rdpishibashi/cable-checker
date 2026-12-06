@@ -18,7 +18,8 @@ import importlib
 import ezdxf
 import pytest
 
-from model import cable_extractor, drawing_analysis as DA, drawing_geometry, schematic_reader
+from model import cable_extractor, drawing_analysis as DA, drawing_geometry
+from model.schematic import geometry as schematic_geometry, reader as schematic_reader
 from tests.unit.test_app import both_sets, schematic_bytes
 
 import pathlib
@@ -73,7 +74,7 @@ def test_a_passed_doc_is_never_reparsed_and_gives_the_same_result(tmp_path, read
     readfile_calls.clear()
     with_doc = (
         drawing_geometry.load(str(path), doc=doc).error,
-        schematic_reader.load(str(path), doc=doc)[1] is doc,
+        schematic_geometry.load(str(path), doc=doc)[1] is doc,
         cable_extractor.extract_cables(str(path), path.name, doc=doc),
         DA.analyze_drawing(str(path), 'EE1234-405-01A', doc=doc),
         schematic_reader.analyze_schematic(str(path), 'EE1234-405-01A', doc=doc),

@@ -96,12 +96,14 @@ def with_schematic(drawings, wires=None, title='', occ=None, row=None, name=SCH_
                    keep_wire_table=False, **occ_kw):
     """基準の図面セットに、展開接続図 SCH_NAME（と一覧表の接続図パターン）を足して返す。
 
-    既定では製作図の注記（線番設定表への参照）を外す。端末の項目が線番設定表と 405 の両方で比べられて最も重い記号になるので、
+    既定では製作図の注記（線番設定表への参照）を外し、線番設定表の W No. 列からも引かれないよう、表の行を空にする
+    （注記が無いと W No. 列にこのケーブルの行がある表が使われるため）。端末の項目が線番設定表と 405 の両方で比べられて最も重い記号になるので、
     405 の根拠だけを見るテストでは線番設定表を使わない。`keep_wire_table=True` で両方を使う。
     """
     ds = copy.deepcopy(drawings)
     if not keep_wire_table:
         by_name(ds, FAB_NAME)['fab_notes'] = []
+        by_name(ds, WIRE_NAME)['wire_rows'] = []
     by_name(ds, LIST_NAME)['list_rows'][0].update({'接続図パターン': pattern, **(row or {})})
     occs = [occ] if occ is not None else [occurrence(standard_wires() if wires is None else wires, **occ_kw)]
     ds.append(drawing(name, set='405', kinds=['展開接続図'], schematic={'title': title, 'error': '', 'no_text': False,
@@ -220,6 +222,7 @@ def test_pattern_star_matches_any_character_and_revision_letter_is_optional():
 def test_wire_table_note_absent_is_na_and_missing_pattern_or_row_is_ng():
     ds = build()
     by_name(ds, FAB_NAME)['fab_notes'] = []
+    by_name(ds, WIRE_NAME)['wire_rows'] = [wire_row(cable='M11111')]      # 注記が無く、W No. 列にもこのケーブルが無い → 特定できない
     assert sym(ds, 'wire') == NA
     ds = build()
     by_name(ds, FAB_NAME)['fab_notes'] = ['-999-99']
@@ -229,6 +232,88 @@ def test_wire_table_note_absent_is_na_and_missing_pattern_or_row_is_ng():
     by_name(ds, WIRE_NAME)['wire_rows'] = [wire_row(cable='M11111')]
     s, basis = cell(ds, 'wire', sub=1)                # 記載（2行目）
     assert s == NG and 'の行が無い' in basis
+
+
+def _no_note():
+    ds = build()
+    by_name(ds, FAB_NAME)['fab_notes'] = []
+    return ds
+
+
+def test_wire_table_is_found_by_the_w_no_column_when_the_fab_note_has_none():
+    """守るもの（ユーザー決定 2026-12-06。M06004 の EE3805-638-01D）: 製作図の注記に線番設定表が無くても、W No. 列にこのケーブルの行がある
+    線番設定表を特定して照合に使う。図面の特定は △（根拠 `W No. 列で特定`）、記載は ○、注記の製作図は比べない（－）。"""
+    ds = _no_note()
+    res, row = run(ds)
+    i = row['links'][COL['wire']]
+    fig, rec, note = res['details'][i:i + 3]                 # 図面の特定・記載・注記の製作図
+    assert (fig['判定'], rec['判定'], note['判定']) == (WEAK, OK, NA)
+    assert 'W No. 列で特定' in fig['判断根拠'] and WIRE_NAME in fig['判断根拠']
+    assert row['cells'][COL['wire']] == WEAK
+    assert sym(ds, 'u1') != NA                              # 端末は、特定した線番設定表の行で比べる
+    assert row['focus']['wires'] == [WIRE_NAME] and row['focus']['mine'] == [(WIRE_NAME, 1, 1)]
+
+
+def test_all_wire_tables_with_the_cable_row_are_used_in_name_order():
+    ds = _no_note()
+    ds.append(drawing('EE3298-600-01A', kinds=['線番設定表'], wire_rows=[wire_row(row=3)]))
+    res, row = run(ds)
+    assert row['focus']['wires'] == ['EE3298-600-01A', WIRE_NAME]
+
+
+def test_wire_table_candidates_exclude_unreadable_other_kind_and_405_drawings():
+    ds = _no_note()
+    by_name(ds, WIRE_NAME)['no_text'] = True
+    assert sym(ds, 'wire') == NA
+    ds = _no_note()
+    by_name(ds, WIRE_NAME)['kinds'] = ['ケーブル製作図']                  # 線番設定表として読めていない
+    assert sym(ds, 'wire') == NA
+    ds = _no_note()
+    by_name(ds, WIRE_NAME)['set'] = '405'
+    assert sym(ds, 'wire') == NA
+
+
+def test_a_fab_note_that_names_no_table_is_still_ng_and_no_fab_drawing_is_still_na():
+    ds = build()
+    by_name(ds, FAB_NAME)['fab_notes'] = ['-999-99']                   # 注記が指す表が無いときは W No. 列で代えない
+    assert sym(ds, 'wire') == NG
+    ds = _no_note()
+    by_name(ds, LIST_NAME)['list_rows'][0]['製作図パターン'] = 'EE****-999-99'   # 製作図が決まらない
+    assert sym(ds, 'wire') == NA
+
+
+def test_drawing_relations_include_the_wire_table_found_by_the_w_no_column():
+    ds = with_schematic(_no_note(), keep_wire_table=True)
+    by_name(ds, LIST_NAME)['list_rows'][0]['接続図パターン'] = 'EE****-610-**'
+    rel = {r[0]: r for r in C.drawing_relations(ds)}
+    assert rel[SCH_NAME][2] == [WIRE_NAME]
+
+
+def test_viewer_marks_the_wire_table_row_even_when_no_row_fits_the_list_terminals():
+    """守るもの: 線番設定表の行が一覧表の端末に合わず選ばれなくても、照合に使った表のこのケーブルの行（ケーブル番号・接続先）は viewer で強調する。
+    線番設定表の枠が「記号の付く文字が無い」として並ばなくなるのを防ぐ。"""
+    ds = _no_note()
+    by_name(ds, WIRE_NAME)['wire_rows'] = [wire_row(lines1=('FOO',), lines2=('BAR',))]
+    for r in by_name(ds, WIRE_NAME)['wire_rows']:
+        r['_refs'] = {'ケーブル番号': [(CABLE, (1.0, 1.0))], '接続先1': [('FOO', (2.0, 1.0))], '接続先2': [('BAR', (3.0, 1.0))]}
+    res, row = run(ds)
+    marks = [(m['text'], m['symbol'], m['item']) for m in row['marks'] if m['drawing'] == WIRE_NAME]
+    assert (CABLE, WEAK, '図面の対応｜線番設定表') in marks
+    assert ('FOO', NG, '端末｜接続先') in marks and ('BAR', NG, '端末｜接続先') in marks
+
+
+def test_table_cables_use_the_w_no_column_of_list_and_wire_tables_only():
+    """守るもの（ユーザー決定 2026-12-06）: 一覧表・線番設定表の図面のケーブルは表の W No. 列。他の欄の参照・削除線の番号は数えず、
+    1セルの複数値・備考の引き継ぎ・M/C 以外の番号の除外を守る。それ以外の図面は文字抽出のまま。"""
+    extract = {'drawing_number': 'X', 'cables': [{'cable': 'M06004', 'remark': ''}, {'cable': 'M06004B', 'remark': 'R'}, {'cable': 'M39525', 'remark': ''}]}
+    drawing_ = drawing('X', kinds=['線番設定表'], wire_rows=[wire_row(cable='M06004B'), wire_row(cable='M39525 | M39946'), wire_row(cable='X03110')])
+    got = C.table_cables(extract, drawing_)
+    assert got['cables'] == [{'cable': 'M06004B', 'remark': 'R'}, {'cable': 'M39525', 'remark': ''}, {'cable': 'M39946', 'remark': ''}]
+    assert extract['cables'][0]['cable'] == 'M06004'                    # 元は変えない
+    both = drawing('X', kinds=['ケーブル一覧表', '線番設定表'], list_rows=[list_row(ケーブル番号='M65206')], wire_rows=[wire_row(cable='C10021')])
+    assert [c['cable'] for c in C.table_cables(extract, both)['cables']] == ['C10021', 'M65206']
+    for kinds in (['ケーブル製作図'], []):
+        assert C.table_cables(extract, drawing('X', kinds=kinds, wire_rows=[wire_row(cable='M11111')])) is extract
 
 
 def test_wire_table_row_with_two_cable_numbers_counts_for_both():

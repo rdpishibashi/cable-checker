@@ -25,6 +25,8 @@ test_cable_extraction_real_data*.py が別に守る。
 extract_labels() が ATTRIB を拾わないため図番が見つからず、図面枠の区画記号 F を拾っていた）。同日、正本 DXF-extract-labels の
 v3.22.4 で属性を図番・タイトルの判定の手がかりにするフォールバックを入れ、全コピーに伝播して解消した。
 637-02E のタイトルは `線番設定表`、グループは ケーブル一覧表 12・線番設定表 17 の2つ。
+このテストは文字抽出（`extract_cables()`）の結果を守る。アプリ（`analyze_uploads`）は一覧表・線番設定表を表の W No. 列で数える
+（2026-12-06）ので 215 行（両方107・展開接続図だけ3・ケーブル図だけ105）。その数は `test_consistency_real_data.py` が守る。
 """
 import glob
 import os

@@ -57,6 +57,17 @@ def row_marks(list_name, row, cells, ch, sel, pick, mat, fab_conns):
         for k in x['row']:
             if re.fullmatch(r'線番\d+', k) and x['row'][k]:
                 out += _marks_of(dn, wrefs.get(k), sym, '芯線｜線番')
+    if not sel:
+        # 端末に合う行が選ばれなくても、線番設定表のこのケーブルの行は照合に使っている（W No. 列で特定した表を含む）。ケーブル番号と接続先を強調する
+        fig_sym = _cmp(cells, col('図面の対応', '線番設定表'), '線番設定表')
+        term_syms = [s for i in (1, 2) for n in ('ユニット', 'モジュール', '機器符号') if (s := _cmp(cells, col(f'端末{i}', n), '線番設定表'))]
+        for d, wr in ch['mine']:
+            dn, wrefs = d['drawing_number'], wr.get('_refs', {})
+            if fig_sym:
+                out += _marks_of(dn, wrefs.get('ケーブル番号'), fig_sym, '図面の対応｜線番設定表')
+            if term_syms:
+                for k in ('接続先1', '接続先2'):
+                    out += _marks_of(dn, wrefs.get(k), _worst(term_syms), '端末｜接続先')
     # --- ケーブル製作図
     for j, (d, c) in enumerate(fab_conns):
         r = mat['rows'][j] if j < len(mat['rows']) else None

@@ -193,16 +193,17 @@ def test_pattern_sheet_shows_pattern_resolution():
 def test_index_sheet_lists_the_drawings_of_both_sets_with_kind_first_and_cable_counts_by_kind():
     """守るもの（ユーザー指示 2026-12-06）: 図面一覧は展開接続図のセット → ケーブル図のセットの順（それぞれ図番順）。「セット」欄は無く、「図面の種類」が先頭。
     ケーブル数は種類ごとの定義 — 展開接続図: 図面にあるユニークなケーブル番号の数／ケーブル製作図: 図面にある表の数（以前は抽出結果のケーブル番号の数で 0）／
-    線番設定表・ケーブル一覧表: W No. 欄のユニークなケーブル番号の数。種類が決まらない図面は `その他`。"""
+    線番設定表・ケーブル一覧表: W No. 欄のユニークなケーブル番号の数。種類が決まらない図面は `その他`。
+    並びは図面の種類ごと（展開接続図 → ケーブル一覧表 → 線番設定表 → ケーブル製作図 → その他）に図番の ABC 順（ユーザー指示 2026-12-06）。"""
     index = dict(preview_sheets(make_result()))[out.INDEX_SHEET]
     assert list(index.columns) == out.INDEX_COLUMNS == ['図面の種類', '図番', 'タイトル', 'サブタイトル', 'ケーブル数', '備考']
-    assert index['図番'].tolist() == [SCH_NAME, 'EE0002-002-02A', FAB_NAME, WIRE_NAME, LIST_NAME]
+    assert index['図番'].tolist() == [SCH_NAME, LIST_NAME, WIRE_NAME, FAB_NAME, 'EE0002-002-02A']            # 種類の順（展開接続図 → 一覧表 → 線番設定表 → 製作図 → その他）
     sch = index.iloc[0]
     assert (sch['図面の種類'], sch['タイトル'], sch['ケーブル数']) == ('展開接続図', 'ELECTRICAL SCHEMATIC DIAGRAM', 2)
     lst = index[index['図番'] == LIST_NAME].iloc[0]
     assert (lst['図面の種類'], lst['サブタイトル'], lst['ケーブル数']) == ('ケーブル一覧表', 'ケーブル一覧表', 1)
     assert [(k, n) for k, n in zip(index['図面の種類'], index['ケーブル数'])] == [
-        ('展開接続図', 2), ('その他', 0), ('ケーブル製作図', 2), ('線番設定表', 2), ('ケーブル一覧表', 1)]
+        ('展開接続図', 2), ('ケーブル一覧表', 1), ('線番設定表', 2), ('ケーブル製作図', 2), ('その他', 0)]
     assert index[index['図番'] == 'EE0002-002-02A'].iloc[0]['備考'] == '照合に使っていない'
     assert (index['備考'] == '').sum() == 4
 
@@ -227,6 +228,21 @@ def test_cable_drawings_sheet_lists_the_drawings_that_carry_each_cable_and_its_f
          '芯線 色: 展開接続図 × 合わない: (WH)'],
         ['M70001', '備考M70001', SCH_NAME, '', '', '', '', '', '', ''],
         ['M99999', '備考M99999', '', '', WIRE_NAME, '', '', '', '', '']]
+
+
+def test_index_sheet_is_sorted_by_kind_then_drawing_number_across_both_sets():
+    """守るもの（ユーザー指示 2026-12-06）: 図面一覧は「図面の種類」ごとに図番の ABC 順。種類の順は 展開接続図 → ケーブル一覧表 → 線番設定表 → ケーブル製作図 → その他。
+    セットは並びに関係しない（種類のない 405 と 393 の図面は、同じ「その他」の中で図番順）。複数の種類を持つ図面は最初の種類の位置に置く。"""
+    from tests.unit.test_consistency import drawing
+    def d(name, kinds, drawing_set='393'):
+        return drawing(name, kinds=kinds, set=drawing_set)
+    drawings = [d('EE9-005', ['ケーブル製作図']), d('EE9-001', []), d('EE9-004', ['線番設定表']), d('EE9-002', ['展開接続図'], '405'), d('EE9-000', [], '405'),
+                d('EE9-009', ['ケーブル一覧表', '線番設定表']), d('EE9-003', ['ケーブル一覧表']), d('EE9-001A', ['展開接続図'], '405')]
+    extracts = {'405': [extract(x['drawing_number'], []) for x in drawings if x['set'] == '405'],
+                '393': [extract(x['drawing_number'], []) for x in drawings if x['set'] == '393']}
+    result = {'drawings': drawings, 'extracts': extracts, 'unused': []}
+    index = out.index_frame(result)
+    assert index['図番'].tolist() == ['EE9-001A', 'EE9-002', 'EE9-003', 'EE9-009', 'EE9-004', 'EE9-005', 'EE9-000', 'EE9-001']
 
 
 def test_index_cable_count_per_kind_unique_w_no_fab_tables_other_and_several_kinds():

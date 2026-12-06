@@ -479,3 +479,19 @@ def test_fab_connection_keeps_its_wire_segments_for_the_viewer(tmp_path):
     rows = {r['端1_行']: r for r in fab_drawing.connection_rows(res)}
     assert rows[1]['_segs'] == [[(50.0, 94.0), (100.0, 94.0)]]
     assert len(rows[2]['_segs']) == 4 and all(len(seg) == 2 for seg in rows[2]['_segs'])
+
+
+def test_fab_table_groups_count_left_right_pairs_joined_by_wires_and_a_single_table_with_a_jumper():
+    """守るもの（ユーザー定義 2026-12-06。図面一覧のケーブル製作図のケーブル数）: 製作図の「表」の数は、線で結ばれた左右の線番／PIN の表の組を1つと数える。
+    つながった表は何枚でも1組（3 つ以上の表が1つの組になる図面がある）、離れた組は別々に数える。線で結ばれていない表は数えない。
+    1つの表の中の端子どうしだけが線でつながれた図面（PIN No. の表が1つ。EE3298-574-01A のジャンパ）は1組。表が無い・線が無い図面は 0。"""
+    from model import fab_drawing
+
+    def res(n, conns):
+        return {'tables': [{} for _ in range(n)], 'conns': [{'ends': [(t, {}, 'R', 0) for t in ends]} for ends in conns]}
+    assert fab_drawing.count_table_groups(res(2, [(0, 1), (0, 1), (0, 1)])) == 1             # 左右の表の組（大部分の図面）
+    assert fab_drawing.count_table_groups(res(3, [(0, 1), (1, 2)])) == 1                    # 3 つの表がつながって1組
+    assert fab_drawing.count_table_groups(res(4, [(0, 1), (2, 3)])) == 2                    # 離れた2組
+    assert fab_drawing.count_table_groups(res(1, [(0, 0)])) == 1                            # 1つの表の中のジャンパ
+    assert fab_drawing.count_table_groups(res(1, [])) == 0 and fab_drawing.count_table_groups(res(0, [])) == 0
+    assert fab_drawing.count_table_groups(res(3, [(0, 1)])) == 1                            # 線で結ばれていない表（2）は数えない

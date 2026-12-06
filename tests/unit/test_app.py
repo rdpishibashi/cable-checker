@@ -251,7 +251,7 @@ def test_both_sets_check_the_schematic_pointed_at_by_the_list_and_report_unused(
     at.selectbox(key='preview_sheet_check').select('図面一覧').run()
     index = at.dataframe[0].value
     assert 'セット' not in index.columns and list(index.columns)[0] == '図面の種類'                 # 「セット」欄は無く、図面の種類が先頭（ユーザー指示 2026-12-06）
-    assert index['図面の種類'].tolist() == ['展開接続図', 'その他', 'ケーブル一覧表']                    # 一覧表が指さない 405（照合に使っていない）は種類なし＝その他
+    assert index['図面の種類'].tolist() == ['展開接続図', 'ケーブル一覧表', 'その他']                    # 種類の順。一覧表が指さない 405（照合に使っていない）は種類なし＝その他（最後）
     assert index[index['図番'] == 'EE5555-999-09A'].iloc[0]['備考'] == '照合に使っていない'
 
 

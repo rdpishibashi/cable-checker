@@ -44,6 +44,8 @@ FIXED_SHEET_NAMES = [INDEX_SHEET, RELATION_SHEET, CABLE_DRAWINGS_SHEET, DETAIL_S
 BASIC_SHEET_NAMES = FIXED_SHEET_NAMES[:FIXED_SHEET_NAMES.index(DETAIL_SHEET)]
 INDEX_COLUMNS = ['図面の種類', '図番', 'タイトル', 'サブタイトル', 'ケーブル数', '備考']
 OTHER_KIND = 'その他'                                                         # 図面の種類が決まらなかった図面
+# 図面一覧の並び: 図面の種類（この順。複数の種類を持つ図面は最初の種類）ごとに、図番の ABC 順。その他は最後
+INDEX_KIND_ORDER = [KIND_SCHEMATIC, KIND_LIST, KIND_WIRE, KIND_FAB]
 REMARK_COLUMN = '備考'
 DEFECT_SCHEMATIC, DEFECT_LIST, DEFECT_WIRE, DEFECT_FAB = '展開接続図不備', 'ケーブル一覧表不備', '線番設定表不備', 'ケーブル製作図不備'
 DEFECT_COLUMNS = [DEFECT_SCHEMATIC, DEFECT_LIST, DEFECT_WIRE, DEFECT_FAB]
@@ -304,28 +306,29 @@ def _wno_cables(rows):
 
 def _index_cable_counts(drawing, extract):
     """図面一覧の「図面の種類」と「ケーブル数」。種類ごとに1行（複数の種類は改行で並べる）。
-    展開接続図: 図面にあるユニークなケーブル番号の数／ケーブル製作図: 図面にある（線番／PIN の）表の数／線番設定表・ケーブル一覧表: W No. 欄のユニークなケーブル番号の数。
+    展開接続図: 図面にあるユニークなケーブル番号の数／ケーブル製作図: 図面にある表の数（線で結ばれた左右の表の組。`fab_tables`）／線番設定表・ケーブル一覧表: W No. 欄のユニークなケーブル番号の数。
     種類が決まらない図面は `その他`（図面にあるユニークなケーブル番号の数）。Returns: (図面の種類の文字列, ケーブル数〈種類が1つなら整数、複数なら改行で並べた文字列〉)。"""
     unique = len({c['cable'] for c in extract['cables']})
     counts = {KIND_SCHEMATIC: unique, KIND_FAB: drawing.get('fab_tables', 0),
               KIND_WIRE: _wno_cables(drawing['wire_rows']), KIND_LIST: _wno_cables(drawing['list_rows'])}
-    kinds = drawing['kinds'] or [OTHER_KIND]
+    kinds = sorted(drawing['kinds'], key=INDEX_KIND_ORDER.index) or [OTHER_KIND]
     numbers = [counts.get(k, unique) for k in kinds]
     return '\n'.join(kinds), numbers[0] if len(numbers) == 1 else '\n'.join(str(n) for n in numbers)
 
 
 def index_frame(result):
-    """抽出した図面の一覧（展開接続図のセット → ケーブル図のセット。それぞれ図番順）。列は 図面の種類（先頭）・図番・タイトル・サブタイトル・ケーブル数・備考。"""
+    """抽出した図面の一覧。図面の種類ごと（展開接続図 → ケーブル一覧表 → 線番設定表 → ケーブル製作図 → その他。複数の種類を持つ図面は最初の種類）に、図番の ABC 順。
+    列は 図面の種類（先頭）・図番・タイトル・サブタイトル・ケーブル数・備考。"""
     unused = set(result['unused'])
     extracts = {(drawing_set, r['drawing_number']): r for drawing_set, results in result['extracts'].items() for r in results}
     rows = []
-    for drawing_set in (SET_405, SET_393):
-        for d in sorted((d for d in result['drawings'] if d['set'] == drawing_set), key=lambda d: d['drawing_number']):
-            e = extracts[(drawing_set, d['drawing_number'])]
-            remark = [x for x, on in (('文字が無い', d['no_text']), ('照合に使っていない', d['drawing_number'] in unused)) if on]
-            kinds, count = _index_cable_counts(d, e)
-            rows.append([kinds, d['drawing_number'], e['title'], e['subtitle'], count, '\n'.join(remark)])
-    return pd.DataFrame(rows, columns=INDEX_COLUMNS)
+    for d in result['drawings']:
+        e = extracts[(d['set'], d['drawing_number'])]
+        remark = [x for x, on in (('文字が無い', d['no_text']), ('照合に使っていない', d['drawing_number'] in unused)) if on]
+        kinds, count = _index_cable_counts(d, e)
+        first = min((INDEX_KIND_ORDER.index(k) for k in d['kinds']), default=len(INDEX_KIND_ORDER))
+        rows.append((first, d['drawing_number'], [kinds, d['drawing_number'], e['title'], e['subtitle'], count, '\n'.join(remark)]))
+    return pd.DataFrame([r for _first, _name, r in sorted(rows, key=lambda x: x[:2])], columns=INDEX_COLUMNS)
 
 
 def cable_remarks(result):

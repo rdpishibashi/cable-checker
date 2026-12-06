@@ -293,8 +293,17 @@ def test_excel_matches_preview_and_has_all_rows(result):
     # 「セット」欄は無く、図面の種類が先頭（ユーザー指示 2026-12-06）。ケーブル数は種類ごと: 製作図は表の数（以前は 0）、一覧表・線番設定表は W No. 欄のユニークな番号の数
     assert 'セット' not in index.columns and list(index.columns)[0] == '図面の種類'
     assert index.groupby('図面の種類').size().to_dict() == {'展開接続図': 18, 'ケーブル製作図': 72, '線番設定表': 17, 'ケーブル一覧表': 12, 'その他': 10}
+    kinds = [k.split('\n')[0] for k in index['図面の種類']]                                    # 種類の順（展開接続図 → 一覧表 → 線番設定表 → 製作図 → その他）で、種類の中は図番の ABC 順
+    order = ['展開接続図', 'ケーブル一覧表', '線番設定表', 'ケーブル製作図', 'その他']
+    assert [order.index(k) for k in kinds] == sorted(order.index(k) for k in kinds)
+    for k in order:
+        names = [n for kk, n in zip(kinds, index['図番']) if kk == k]
+        assert names == sorted(names), k
     count = lambda name: index[index['図番'] == name].iloc[0]['ケーブル数']   # noqa: E731
-    assert [count(n) for n in ('EE3298-594-96B', 'EE3298-574-01A', 'EE3298-534-07D', 'EE3298-545-28A')] == [7, 1, 2, 4]
+    # 製作図のケーブル数は、線で結ばれた左右の表の組の数（大部分は1。表が1つ・ジャンパだけの 574-01A は1、線も無い 574-30A は0）
+    assert [count(n) for n in ('EE3298-594-96B', 'EE3298-574-01A', 'EE3298-574-30A', 'EE3298-534-07D', 'EE3298-545-28A', 'EE3298-579-48H')] == [2, 1, 0, 1, 1, 2]
+    fab = index[index['図面の種類'] == 'ケーブル製作図']['ケーブル数']
+    assert fab.value_counts().to_dict() == {1: 68, 2: 3, 0: 1}
     assert [count(n) for n in ('EE3805-638-01D', 'EE6892-365-61C', 'EE6892-610-01B')] == [82, 17, 17]                   # W No. 欄の番号の数・展開接続図の番号の数（以前と同じ）
     assert (index['備考'] == '照合に使っていない').sum() == 7 and index[index['備考'] != '照合に使っていない']['備考'].eq('').all()
     wb = build_workbook(result)

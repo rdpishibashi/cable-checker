@@ -21,7 +21,7 @@
   wire_rows（線番設定表の行。`'_lines'` に接続先ごとの行）, wire_notes（注記の製作図パターン）,
   fab_wire_numbers（製作図の線番の表にある `*n` の n）, fab_notes（注記の線番設定表パターン）,
   fab_texts（図面の全文字。削除済みを除く）, fab_text（その文字を空白なし・大文字でつなげたもの）,
-  fab_conns（製作図の接続の明細）, fab_tables（製作図の線番／PIN の表の数。図面一覧のケーブル数）, schematic（展開接続図として読んだ結果。`schematic_reader.analyze_schematic()`）
+  fab_conns（製作図の接続の明細）, fab_tables（製作図の表の数＝線で結ばれた左右の表の組の数。図面一覧のケーブル数。`fab_drawing.count_table_groups`）, schematic（展開接続図として読んだ結果。`schematic_reader.analyze_schematic()`）
 """
 import itertools
 import os
@@ -164,7 +164,7 @@ def analyze_drawing(path, name, doc=None):
         'fab_text': _squash(' '.join(t for t, _ in fab['text_refs'])),
         'fab_text_refs': fab['text_refs'],
         'fab_conns': fab_drawing.connection_rows(fab),
-        'fab_tables': len(fab['tables']),
+        'fab_tables': fab_drawing.count_table_groups(fab),
         'schematic': None,          # 2段目（analyze_uploads）が展開接続図として読んだときだけ入る
     }
 

@@ -295,11 +295,11 @@ def test_defects_of_a_cable_with_several_list_rows_start_with_the_list_drawing_a
 
 
 def test_remark_column_joins_the_distinct_remarks_of_the_extracts_in_order():
-    """守るもの: 備考は、抽出結果の備考を展開接続図のセット → ケーブル図のセットの順に、重複を除いて `、` でつなぐ（色なし）。"""
+    """守るもの: 備考は、抽出結果の備考を展開接続図のセット → ケーブル図のセットの順に、重複を除いて改行でつなぐ（色なし）。"""
     result = make_result()
     result['extracts']['393'][2]['cables'][0]['remark'] = '別の備考'            # 線番設定表の CABLE
-    assert out.cable_remarks(result)[CABLE] == f'備考{CABLE}、別の備考'
-    assert [r['remark'] for r in out.cable_drawing_rows(result)] == [f'備考{CABLE}、別の備考', '備考M70001', '備考M99999']
+    assert out.cable_remarks(result)[CABLE] == f'備考{CABLE}\n別の備考'
+    assert [r['remark'] for r in out.cable_drawing_rows(result)] == [f'備考{CABLE}\n別の備考', '備考M70001', '備考M99999']
 
 
 # ---------------------------------------------------------------- 形の保証
@@ -368,3 +368,124 @@ def test_relation_sheet_lists_related_drawings_per_schematic_after_the_index_she
     assert frame['展開接続図'].tolist() == sorted(frame['展開接続図'])
     row = frame[frame['展開接続図'] == SCH_NAME].iloc[0]
     assert row['ケーブル一覧表'] == LIST_NAME
+
+
+# ---------------------------------------------------------------- 複数データは改行・上詰め・列幅・色（2026-12-06）
+
+@pytest.mark.parametrize('text, expected', [
+    ('LSSET,LSOP | OSSPD,CATHODE UP', 'LSSET,LSOP\nOSSPD,CATHODE UP'),        # ` | ` があれば組ごと。組の中の `,` はそのまま
+    ('CM12,CM13', 'CM12\nCM13'),                                             # ` | ` が無ければ `,` で分ける
+    ('CNLOCK、CNOSUP、CNOSSPD', 'CNLOCK\nCNOSUP\nCNOSSPD'),
+    ('(BU)／(WH)／(BN)', '(BU)\n(WH)\n(BN)'),
+    ('A（EE1 表1 行11） ／ B（EE1 表1 行12）', 'A（EE1 表1 行11）\nB（EE1 表1 行12）'),
+    ('SG/SH を除いて一致（3本、SG/SH を除くと 2本）', 'SG/SH を除いて一致（3本、SG/SH を除くと 2本）'),   # 括弧の中は文の一部
+    ('1,1 | 1', '1,1\n1'), ('単独', '単独'), ('', ''), (None, ''),
+])
+def test_split_values_puts_each_datum_on_its_own_line_outside_parentheses(text, expected):
+    """守るもの（ユーザー指示 2026-12-06）: 複数データは `、`・` | `・`,`・`／` で並べず改行する。` | ` がある値は組ごとに改行し組の中の `,` は残す。括弧の中は分けない。"""
+    assert out.split_values(text) == expected
+
+
+def test_multi_value_cells_are_newline_separated_on_every_sheet_that_has_them():
+    """守るもの: 全シートの複数データは改行（`、`・` | `・`,` で並べない）。図面一覧・図面の関係・ケーブル記載図面・照合明細・図番パターン照合・
+    ケーブル一覧表・線番設定表・展開接続図・製作図の接続表。判断根拠は比較ごと。図面のタイトルの `／` のような文字そのものは分けない。"""
+    result = make_result()
+    by_name(result['drawings'], LIST_NAME)['list_rows'][0].update({'端末1_機器符号': 'CNA,CNB | CNC', 'ケーブル種類': 'X | Y', 'サイズ': '1,2'})
+    by_name(result['drawings'], WIRE_NAME)['wire_rows'][0]['ケーブル番号'] = f'{CABLE} | M11111'
+    by_name(result['drawings'], SCH_NAME)['schematic']['occurrences'][0]['wires'][0]['labels'] = ['(BK)', '200A']
+    by_name(result['drawings'], FAB_NAME)['fab_notes'] = ['-634-07', '-634-08']
+    result['extracts']['405'][0]['title'] = 'A／B'
+    sheets = dict(preview_sheets(result))
+    lst = sheets[out.LIST_SHEET].iloc[0]
+    assert lst['端末1_機器符号'] == 'CNA,CNB\nCNC' and lst['ケーブル種類'] == 'X\nY' and lst['サイズ'] == '1,2'      # サイズは触らない
+    assert sheets[out.WIRE_SHEET].iloc[0]['ケーブル番号'] == f'{CABLE}\nM11111'
+    assert sheets[out.SCHEMATIC_SHEET].iloc[0]['ラベル'] == '(BK)\n200A'
+    assert sheets[out.CONN_SHEET].iloc[0]['注記の線番設定表パターン'] == '-634-07\n-634-08'
+    assert sheets[out.INDEX_SHEET].iloc[0]['タイトル'] == 'A／B'
+    detail = sheets[out.DETAIL_SHEET]
+    row = detail[(detail['ケーブル番号'] == CABLE) & (detail['項目'] == '端末2 ユニット')].iloc[0]
+    assert row['判断根拠'] == '線番設定表 ○ 一致（EE3298-634-07E 表1 行1 ALS1）\n展開接続図 △ 近傍（ALS1 R1、33）'     # 比較ごとに1行。文の中の `、` は分けない
+    assert out.split_values('(-405-08) XRLS2 ／ (-405-08) XRLS1', groups=(), items=(' ／ ',)) == '(-405-08) XRLS2\n(-405-08) XRLS1'
+
+
+def test_detail_value_columns_and_referenced_drawings_are_split_into_lines():
+    result = make_result()
+    d = next(r for r in result['details'] if r['ケーブル番号'] == CABLE and r['項目'] == '端末1 機器符号')
+    d.update({'一覧表の値': 'CNLOCK | CNOSUP', '製作図の値': '1/13、2/14', '展開接続図の値': '(BU)／(WH)', '線番設定表の値': 'CM12,CM13', '参照した図面': 'EE1-1、EE2-2'})
+    detail = dict(preview_sheets(result))[out.DETAIL_SHEET]
+    row = detail[(detail['ケーブル番号'] == CABLE) & (detail['項目'] == '端末1 機器符号')].iloc[0]
+    assert (row['一覧表の値'], row['製作図の値'], row['展開接続図の値'], row['線番設定表の値'], row['参照した図面']) == (
+        'CNLOCK\nCNOSUP', '1/13\n2/14', '(BU)\n(WH)', 'CM12\nCM13', 'EE1-1\nEE2-2')
+
+
+def test_cable_drawings_cells_with_several_drawing_numbers_are_newline_separated():
+    result = make_result()
+    rows = out.cable_drawing_rows(result)
+    rows[0]['drawings'][out.KIND_FAB] = ['EE3298-539-02C', 'EE3298-574-67A']
+    frame = out.cable_drawings_frame(result, rows)
+    assert frame.iloc[0]['ケーブル製作図'] == 'EE3298-539-02C\nEE3298-574-67A'
+
+
+def test_workbook_cells_are_top_aligned_and_multi_line_cells_wrap_and_drawing_columns_fit_one_drawing_number():
+    """守るもの（ユーザー指示 2026-12-06）: Excel のデータセルは上詰め、改行を含むセルと不備の欄は折り返し。列幅は見出しと最長の行の幅（図番は14文字＋2。
+    1セルに図番が何件あっても広がらない）。見出しは今のまま中央。"""
+    result = make_result()
+    by_name(result['drawings'], LIST_NAME)['list_rows'][0]['端末1_機器符号'] = 'CNA,CNB | CNC'
+    cable_rows = out.cable_drawing_rows(result)
+    cable_rows[0]['drawings'][out.KIND_FAB] = ['EE3298-539-02C', 'EE3298-574-67A', 'EE3298-578-04D']
+    monkey = out.cable_drawing_rows
+    out.cable_drawing_rows = lambda r: cable_rows
+    try:
+        book = openpyxl.load_workbook(io.BytesIO(build_workbook(result)))
+    finally:
+        out.cable_drawing_rows = monkey
+    for ws in book.worksheets:
+        assert ws['A1'].alignment.horizontal == 'center' and ws['A1'].alignment.vertical == 'center', ws.title           # 見出し
+        for row in ws.iter_rows(min_row=2, max_row=min(ws.max_row, 6)):
+            assert all(c.alignment.vertical == 'top' for c in row), ws.title
+    ws = book[out.CABLE_DRAWINGS_SHEET]
+    header = [c.value for c in ws[1]]
+    fab = header.index('ケーブル製作図')
+    assert ws.cell(row=2, column=fab + 1).value.count('\n') == 2 and ws.cell(row=2, column=fab + 1).alignment.wrap_text
+    assert round(_column_width(ws, fab + 1)) in (16, 17)                                           # 図番1つ分（3件並んでも広がらない。xlsxwriter は幅に約 0.7 足して書く）
+    assert ws.cell(row=2, column=header.index('ケーブル一覧表不備') + 1).alignment.wrap_text
+    lst = book[out.LIST_SHEET]
+    col = [c.value for c in lst[1]].index('端末1_機器符号') + 1
+    assert lst.cell(row=2, column=col).value == 'CNA,CNB\nCNC' and lst.cell(row=2, column=col).alignment.wrap_text
+    assert lst.cell(row=2, column=1).alignment.wrap_text is not True                                # 改行の無いセルは折り返さない
+
+
+def _column_width(ws, index):
+    """openpyxl は同じ幅の隣り合う列を1つの範囲（min〜max）にまとめて持つ。"""
+    return next(d.width for d in ws.column_dimensions.values() if d.min <= index <= d.max)
+
+
+def test_text_lines_width_uses_the_longest_line():
+    assert out.text_lines_width('EE3298-539-02C\nEE3298-574-67A') == 14
+    assert out.text_lines_width('あいう\nabc') == 6 and out.text_lines_width(None) == 0
+    assert out.column_width('図番', ['EE3298-539-02C\nEE3298-574-67A']) == 16 and out.column_width('x' * 100, []) == out.MAX_COLUMN_WIDTH
+
+
+def test_preview_and_workbook_use_the_same_colors():
+    """守るもの（ユーザー指示 2026-12-06）: プレビューも Excel と同じ色。色の定義は `sheet_colors()` の1つで、Excel の塗りと一致する
+    （照合明細は判定の行色、ケーブル記載図面は区分・不備の色、記号の説明は記号と viewer の色。ほかのシートは色なし）。"""
+    result = make_result()
+    book = openpyxl.load_workbook(io.BytesIO(build_workbook(result)))
+    total = 0
+    for name, frame, cable_rows in out.sheet_plan(result):
+        colors = out.sheet_colors(name, frame, cable_rows)
+        total += len(colors)
+        ws = book[name]
+        for i in range(len(frame)):
+            for j, column in enumerate(frame.columns):
+                cell = ws.cell(row=i + 2, column=j + 1)
+                got = (cell.fill.fgColor.rgb[-6:].upper(), cell.font.color.rgb[-6:].upper()) if cell.fill.fill_type else None
+                want = colors.get((i, column))
+                expected = (want[0][1:].upper(), want[1][1:].upper()) if want else None
+                assert got == expected, (name, i, column)
+    assert total > 0
+    detail = dict(preview_sheets(result))[out.DETAIL_SHEET]
+    detail_colors = out.sheet_colors(out.DETAIL_SHEET, detail)
+    assert {detail_colors[(i, '判定')] for i, s in enumerate(detail['判定']) if s == '×'} == {out.SYMBOL_COLORS['×']}
+    assert not any(detail.iloc[i]['判定'] == '－' for i, _ in detail_colors)                       # － は色なし
+    assert out.sheet_colors(out.SUMMARY_SHEET, summary_frame(result)) == {}

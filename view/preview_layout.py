@@ -1,7 +1,9 @@
 """Excelプレビューの表示幅の計算（streamlit 非依存。DXF-extract-labels の「抽出結果プレビュー」と同じ換算）。
 
 - シート選択の selectbox は最長のシート名に合わせた幅にする（既定の全幅だと長すぎてメニューと認識されない）。
-- 表の各列はデータの長さに合わせる（Excel出力と同じ表示幅の数え方。全角=2）。
+- 表の各列はデータの長さに合わせる（Excel出力と同じ表示幅の数え方。全角=2）。セル内の改行（複数データ）は `st.dataframe` では空白でつながった1行に見えるので、
+  列幅は改行を空白に置き換えた1行の長さで測る（切れないようにする。Excel は最長の行の幅）。
+- セルの色は Excel と同じ定義（`consistency_output.sheet_colors()`）を pandas Styler にして渡す（`style_frame()`）。
 """
 import pandas as pd
 
@@ -22,10 +24,24 @@ def sheet_select_width(names):
     return max(MIN_SELECT_WIDTH_PX, chars_to_px(max((display_width(n) for n in names), default=0)) + 36)
 
 
+def _one_line(value):
+    return '' if pd.isna(value) else str(value).replace('\n', ' ')
+
+
 def column_widths(df):
-    """プレビュー表の列幅 `({列名: px}, 表の幅px)`。各列はヘッダーと値の最長に合わせる（最大 60 文字分）。"""
+    """プレビュー表の列幅 `({列名: px}, 表の幅px)`。各列はヘッダーと値（改行は空白にして1行）の最長に合わせる（最大 60 文字分）。"""
     widths = {}
     for col in df.columns:
-        chars = max([display_width(str(col))] + [display_width('' if pd.isna(v) else str(v)) for v in df[col]])
+        chars = max([display_width(str(col))] + [display_width(_one_line(v)) for v in df[col]])
         widths[col] = chars_to_px(min(chars, MAX_COLUMN_CHARS))
     return widths, sum(widths.values())
+
+
+def style_frame(frame, colors):
+    """`colors`（`{(行の位置, 列名): (背景, 文字)}`。`consistency_output.sheet_colors()`）を背景色・文字色にした pandas Styler。色が無ければ frame のまま。"""
+    if not colors:
+        return frame
+    css = pd.DataFrame('', index=frame.index, columns=frame.columns)
+    for (row, column), (background, font) in colors.items():
+        css.iat[row, css.columns.get_loc(column)] = f'background-color: {background}; color: {font}'
+    return frame.style.apply(lambda _: css, axis=None)

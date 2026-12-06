@@ -647,3 +647,32 @@ def test_cable_drawings_sheet_shows_remarks_defects_and_the_yellow_status_m06004
     assert out.CABLE_STATUS_COLORS['with405'] == out.CABLE_STATUS_COLORS['no405'] == ('#FFF6D5', '#9C6500')
     assert (rows['M65206']['remark'], rows['M06004']['remark']) == ('ACCESSORY CABLE', '')                 # 備考は抽出結果の備考（重複なし）
     assert sum(bool(r['remark']) for r in rows.values()) == 13 and set(r['remark'] for r in rows.values()) == {'', 'ACCESSORY CABLE', '(CC050VZRB)'}
+
+
+def test_multi_values_are_one_per_line_top_aligned_and_drawing_columns_are_one_drawing_wide(result):
+    """守るもの（ユーザー指示 2026-12-06）: 全シートの複数データは改行（`、`・` | `・`,` で並べない）、Excel のデータセルは上詰め、図番の列の幅は図番1つ分（14 文字＋2）。
+    M39012 の製作図 EE3298-539-02C・EE3298-574-67A は1セルに2行、ケーブル一覧表の `LSSET,LSOP | OSSPD,CATHODE UP` は組ごとに改行（組の中の `,` は残す）、
+    照合明細の判断根拠は比較ごとに1行。プレビューの色は Excel の塗りと同じ定義（`sheet_colors()`）。"""
+    import openpyxl
+    from model import consistency_output as out
+    sheets = dict(preview_sheets(result))
+    rec = sheets['ケーブル記載図面'].set_index('ケーブル番号')
+    assert rec.loc['M39012', 'ケーブル製作図'] == 'EE3298-539-02C\nEE3298-574-67A'
+    lst = sheets['ケーブル一覧表']
+    assert 'LSSET,LSOP\nOSSPD,CATHODE UP' in set(lst['端末1_ユニット'])
+    detail = sheets['照合明細']
+    row = detail[(detail['ケーブル番号'] == 'M06004') & (detail['項目'] == '端末1 機器符号')].iloc[0]
+    assert row['判断根拠'].split('\n')[:2] == ['線番設定表 × 対応する行が無い（このケーブルの行: 表1 行10）', '展開接続図 ○ 一致']
+    for name, frame in sheets.items():                                 # 区切りで並べた複数データが残っていない（図番のリスト・` | `）
+        for column in ('展開接続図', 'ケーブル一覧表', '線番設定表', 'ケーブル製作図', '参照した図面', '当たった図面', '端末1_ユニット', '端-_領域', '端+_機器'):
+            if column in frame.columns:
+                assert not frame[column].astype(str).str.contains('、| \\| ', regex=True).any(), (name, column)
+    book = openpyxl.load_workbook(io.BytesIO(build_workbook(result)))
+    assert all(c.alignment.vertical == 'top' for ws in book.worksheets for row in ws.iter_rows(min_row=2, max_row=min(ws.max_row, 40)) for c in row)
+    ws = book['ケーブル記載図面']
+    header = [c.value for c in ws[1]]
+    for name in ('展開接続図', 'ケーブル一覧表', '線番設定表', 'ケーブル製作図'):
+        width = next(d.width for d in ws.column_dimensions.values() if d.min <= header.index(name) + 1 <= d.max)
+        assert 16 <= width < 17, (name, width)
+    colored = out.sheet_colors('照合明細', detail)
+    assert len(colored) == sum(s in out.SYMBOL_COLORS for s in detail['判定']) * len(detail.columns)

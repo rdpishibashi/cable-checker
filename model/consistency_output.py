@@ -61,6 +61,8 @@ SUMMARY_COLUMNS = ['項目', *SYMBOLS, '件数']
 DETAIL_COLUMNS = ['ケーブル番号', '一覧表の図番', '一覧表の行', '項目', '判定', '一覧表の値', '線番設定表の値', '製作図の値',
                   '展開接続図の値', '判断根拠', '参照した図面']
 LIST_COLUMNS = ['図番', '行', *cable_list_table.FIELDS, '削除された値']
+# 複数データを改行にする列（サイズ・芯数・ケーブル備考・削除された値は文字そのものなので触らない）
+LIST_MULTI_COLUMNS = ['製作図パターン', '接続図パターン', 'ケーブル種類', *[f'端末{i}_{n}' for i in (1, 2) for n in ('ユニット', 'モジュール', '機器符号', '部品種別', '数量')]]
 CONN_COLUMNS = ['図番', '端の数',
                 *[f'端{k}_{x}' for k in (1, 2) for x in ('表', '位置', '行', '線番', 'PIN No.')],
                 'ほかの端', 'ラベル', '削除されたラベル', '注記の線番設定表パターン']
@@ -74,6 +76,55 @@ SYMBOL_COLORS = EXCEL_COLORS     # 記号 → Excel のセル色（背景, 文�
 def _cell_text(value):
     """列幅の計算用。欠損（空欄）は空文字（`str(pd.NA)` の `<NA>` を数えない）。"""
     return '' if pd.isna(value) else str(value)
+
+
+_OPEN, _CLOSE = '（(', '）)'
+GROUP_SEP = ' | '                                       # 組の区切り（読み取りの複数値。組の中の `,` は残す）
+ITEM_SEPS = (' ／ ', '／', '、', ',')                    # 値の区切り（組の区切りが無いときに使う）
+
+
+def _split_top(text, seps):
+    """括弧（`（）()`）の外にある区切りだけで分ける（括弧の中の `、` は文の一部）。長い区切りを先に試す。空の部分は捨てて前後の空白を除く。"""
+    seps = sorted(seps, key=len, reverse=True)
+    parts, depth, start, i = [], 0, 0, 0
+    while i < len(text):
+        ch = text[i]
+        if ch in _OPEN:
+            depth += 1
+        elif ch in _CLOSE:
+            depth = max(0, depth - 1)
+        elif depth == 0:
+            sep = next((x for x in seps if text.startswith(x, i)), None)
+            if sep:
+                parts.append(text[start:i])
+                i += len(sep)
+                start = i
+                continue
+        i += 1
+    parts.append(text[start:])
+    return [x.strip() for x in parts if x.strip()]
+
+
+def split_values(text, groups=(GROUP_SEP,), items=ITEM_SEPS):
+    """複数データを並べた文字列を、改行でつないだ文字列にする（Excel のセル内改行）。
+
+    `groups`（既定は ` | `）があれば、その区切りだけで分ける（組の中の `,` はそのまま）。無ければ `items` で分ける。
+    括弧の中・文字そのもの（図面のタイトルの `／`）は分けない。欠損・空は空文字。すでに改行を含むなら、その改行は残す。"""
+    if text is None or (not isinstance(text, str) and pd.isna(text)):
+        return ''
+    text = str(text)
+    parts = _split_top(text, groups) if groups else []
+    if len(parts) <= 1 and items:
+        parts = _split_top(text, items) or parts
+    return '\n'.join(parts) if parts else text.strip()
+
+
+def _apply(frame, columns, **kw):
+    """frame の columns の各セルを `split_values` で改行つなぎにする（元の frame は変えない）。"""
+    frame = frame.copy()
+    for c in columns:
+        frame[c] = [split_values(v, **kw) for v in frame[c]]
+    return frame
 
 
 def _int_or_blank(values):
@@ -126,22 +177,34 @@ def legend_frame(result=None):
 
 
 def relation_frame(result):
-    """図面の関係。アップロードした展開接続図（405。図番順）ごとに、関連する ケーブル一覧表・線番設定表・ケーブル製作図 の図番を `、` 区切りで並べる
+    """図面の関係。アップロードした展開接続図（405。図番順）ごとに、関連する ケーブル一覧表・線番設定表・ケーブル製作図 の図番を改行で並べる
     （関連の求め方は `consistency.drawing_relations()`）。関連が無ければ空欄。"""
-    rows = [[name, *('、'.join(x) for x in rel)] for name, *rel in drawing_relations(result['drawings'])]
+    rows = [[name, *('\n'.join(x) for x in rel)] for name, *rel in drawing_relations(result['drawings'])]
     return pd.DataFrame(rows, columns=RELATION_COLUMNS)
 
 
+def _basis_lines(d):
+    """判断根拠。比較ごとに改行（比較の構造から作る。根拠の文の中の `／` は分けない）。比較が無い明細は元の文。"""
+    if d['comparisons']:
+        return '\n'.join(f'{kind} {symbol} {basis}' for kind, symbol, basis in d['comparisons'])
+    return d['判断根拠']
+
+
+DETAIL_VALUE_COLUMNS = ['一覧表の値', '線番設定表の値', '製作図の値', '展開接続図の値']
+
+
 def detail_frame(result):
-    frame = pd.DataFrame([[d[c] for c in DETAIL_COLUMNS] for d in result['details']], columns=DETAIL_COLUMNS)
+    """照合明細。複数データは改行（値の列は ` | ` があれば組ごと、無ければ `、`・`／`・`,`。参照した図面は `、`。判断根拠は比較ごと）。"""
+    frame = pd.DataFrame([[(_basis_lines(d) if c == '判断根拠' else d[c]) for c in DETAIL_COLUMNS] for d in result['details']], columns=DETAIL_COLUMNS)
     frame['一覧表の行'] = _int_or_blank(frame['一覧表の行'])
-    return frame
+    frame = _apply(frame, DETAIL_VALUE_COLUMNS)
+    return _apply(frame, ['参照した図面'], groups=(), items=('、',))
 
 
 def list_frame(result):
     rows = [[d['drawing_number'], *[r[k] for k in LIST_COLUMNS[1:]]]
             for d in result['drawings'] for r in d['list_rows']]
-    return pd.DataFrame(rows, columns=LIST_COLUMNS)
+    return _apply(pd.DataFrame(rows, columns=LIST_COLUMNS), LIST_MULTI_COLUMNS)
 
 
 def _list_ends(drawings):
@@ -177,7 +240,8 @@ def wire_frame(result):
                 unit, term = split_unit_terminal(r['_lines'].get(k, []), lu, lc)
                 row[f'{k}_ユニット'], row[f'{k}_端子台'] = unit, term
             rows.append([row.get(c, '') for c in columns])
-    return pd.DataFrame(rows, columns=columns)
+    multi = ['ケーブル番号', *wire_cols, '接続先1', '接続先2', *[f'{k}_{x}' for k in ('接続先1', '接続先2') for x in ('ユニット', '端子台')], '注記の製作図パターン']
+    return _apply(pd.DataFrame(rows, columns=columns), multi)
 
 
 def conn_frame(result):
@@ -187,7 +251,7 @@ def conn_frame(result):
             rows.append([d['drawing_number'] if k == '図番' else
                          SEP.join(d['fab_notes']) if k == '注記の線番設定表パターン' else c.get(k, '')
                          for k in CONN_COLUMNS])
-    return pd.DataFrame(rows, columns=CONN_COLUMNS)
+    return _apply(pd.DataFrame(rows, columns=CONN_COLUMNS), ['ラベル', '削除されたラベル', '注記の線番設定表パターン'], items=())
 
 
 def schematic_frame(result):
@@ -205,12 +269,14 @@ def schematic_frame(result):
                     row += ['', '', '', '', ''] if not e else [
                         e['kind'] or '', e['name'] or '', e['pin'] or '', SEP.join(e['regions'][:5]), SEP.join(e['devices'][:5])]
                 rows.append(row)
-    return pd.DataFrame(rows, columns=SCHEMATIC_COLUMNS)
+    return _apply(pd.DataFrame(rows, columns=SCHEMATIC_COLUMNS), ['ラベル', *[f'端{s}_{x}' for s in '-+' for x in ('領域', '機器')]])
 
 
 def pattern_frame(result):
     columns = ['図面種別', '参照元図面種別', 'パターン', '参照元の図番', '当たった図面', '件数', '備考']
-    return pd.DataFrame([[r[c] for c in columns] for r in pattern_resolutions(result['drawings'])], columns=columns)
+    frame = pd.DataFrame([[r[c] for c in columns] for r in pattern_resolutions(result['drawings'])], columns=columns)
+    frame = _apply(frame, ['当たった図面'], groups=(), items=('、',))
+    return _apply(frame, ['備考'], groups=(), items=(' ／ ',))          # 備考は参照元の文字を ` ／ ` でつないだもの（文の中の `,`・`／` は分けない）
 
 
 def index_frame(result):
@@ -222,20 +288,20 @@ def index_frame(result):
         for d in sorted((d for d in result['drawings'] if d['set'] == drawing_set), key=lambda d: d['drawing_number']):
             e = extracts[(drawing_set, d['drawing_number'])]
             remark = [x for x, on in (('文字が無い', d['no_text']), ('照合に使っていない', d['drawing_number'] in unused)) if on]
-            rows.append([SET_LABELS[drawing_set], d['drawing_number'], e['title'], e['subtitle'], '、'.join(d['kinds']),
-                         len(e['cables']), '、'.join(remark)])
+            rows.append([SET_LABELS[drawing_set], d['drawing_number'], e['title'], e['subtitle'], '\n'.join(d['kinds']),
+                         len(e['cables']), '\n'.join(remark)])
     return pd.DataFrame(rows, columns=INDEX_COLUMNS)
 
 
 def cable_remarks(result):
-    """ケーブル番号 → 備考（抽出結果の備考を、展開接続図のセット → ケーブル図のセットの図番順に、重複を除いて `、` でつなぐ）。"""
+    """ケーブル番号 → 備考（抽出結果の備考を、展開接続図のセット → ケーブル図のセットの図番順に、重複を除いて改行でつなぐ）。"""
     found = {}
     for drawing_set in (SET_405, SET_393):
         for r in result['extracts'][drawing_set]:
             for c in r['cables']:
                 if c['remark'] and c['remark'] not in found.setdefault(c['cable'], []):
                     found[c['cable']].append(c['remark'])
-    return {cable: '、'.join(remarks) for cable, remarks in found.items()}
+    return {cable: '\n'.join(remarks) for cable, remarks in found.items()}
 
 
 def _defect_column(item):
@@ -315,7 +381,7 @@ def cable_drawing_rows(result):
 
 def cable_drawings_frame(result, rows=None):
     """ケーブル記載図面の表。`rows` は `cable_drawing_rows(result)`（省略すると計算する。シートの組み立てでは色分けと共有して1回だけ計算する）。"""
-    rows = [[r['cable'], r['remark'], *('、'.join(r['drawings'][k]) for k in DRAWING_COLUMNS), *(r['defects'].get(k, ('', None))[0] for k in DEFECT_COLUMNS)]
+    rows = [[r['cable'], r['remark'], *('\n'.join(r['drawings'][k]) for k in DRAWING_COLUMNS), *(r['defects'].get(k, ('', None))[0] for k in DEFECT_COLUMNS)]
             for r in (cable_drawing_rows(result) if rows is None else rows)]
     return pd.DataFrame(rows, columns=CABLE_DRAWINGS_COLUMNS)
 
@@ -341,70 +407,93 @@ def preview_sheets(result, include_details=True):
     return [(name, frame) for name, frame, _ in sheet_plan(result, include_details)]
 
 
+# ---------------------------------------------------------------- 色（Excel とプレビューで共通）
+
+def sheet_colors(name, frame, cable_rows=None):
+    """シートのセルの色 `{(行の位置〈0 始まり〉, 列名): (背景, 文字)}`。Excel の書き込みとプレビューの色づけが同じものを使う（別実装にしない）。
+
+    照合明細: 行ごとに判定の色（薄い緑・黄・ピンク・青。－ は色なし）／ケーブル記載図面: ケーブル番号と存在する図面の図番のセルは行の区分の色、
+    不備の欄は載せた記号のうち最も重いものの色（備考は色なし）／記号の説明: 記号のセルと viewer の文字色のセル。ほかのシートは色なし。"""
+    colors = {}
+    if name == DETAIL_SHEET:
+        for i, symbol in enumerate(frame['判定']):
+            if symbol in SYMBOL_COLORS:
+                colors.update({(i, c): SYMBOL_COLORS[symbol] for c in frame.columns})
+    elif name == CABLE_DRAWINGS_SHEET and cable_rows is not None:
+        for i, r in enumerate(cable_rows):
+            colors[(i, 'ケーブル番号')] = CABLE_STATUS_COLORS[r['status']]
+            for k in DRAWING_COLUMNS:
+                if r['drawings'][k]:
+                    colors[(i, k)] = CABLE_STATUS_COLORS[r['status']]
+            for k in DEFECT_COLUMNS:
+                symbol = r['defects'].get(k, ('', None))[1]
+                if symbol:
+                    colors[(i, k)] = SYMBOL_COLORS[symbol]
+    elif name == LEGEND_SHEET:
+        for i, (kind, symbol) in enumerate(zip(frame['区分'], frame['記号・語'])):
+            if kind == '記号':
+                if symbol in SYMBOL_COLORS:
+                    colors[(i, '記号・語')] = SYMBOL_COLORS[symbol]
+                if symbol in VIEWER_COLORS and symbol in SYMBOLS:
+                    colors[(i, 'viewer の文字色')] = (VIEWER_COLORS[symbol], '#000000')
+    return colors
+
+
 # ---------------------------------------------------------------- Excel
 
+MAX_COLUMN_WIDTH = 60
+
+
+def text_lines_width(value):
+    """セルの表示幅（全角=2）。改行を含むときは最も長い行の幅（図番のリストは図番1つ分の幅になる）。"""
+    return max((display_width(line) for line in _cell_text(value).split('\n')), default=0)
+
+
+def column_width(header, values):
+    """Excel の列幅: 見出しと各セルの最長の行の幅の大きいほう＋2（最大 60）。"""
+    return min(max([display_width(str(header))] + [text_lines_width(v) for v in values]) + 2, MAX_COLUMN_WIDTH)
+
+
 def build_workbook(result, include_details=True):
-    """`run_check()` の結果から Excel のバイト列を作る（シートは `sheet_plan()`＝`preview_sheets()` と同じ）。"""
+    """`run_check()` の結果から Excel のバイト列を作る（シートは `sheet_plan()`＝`preview_sheets()` と同じ）。
+
+    データのセルはすべて上詰め。改行を含むセル（複数データ）と不備の欄は折り返す。色は `sheet_colors()`。"""
     output = io.BytesIO()
     with pd.ExcelWriter(output, engine='xlsxwriter') as writer:
         book = writer.book
         header_fmt = book.add_format({'bold': True, 'bg_color': '#D3D3D3', 'border': 1, 'align': 'center', 'valign': 'vcenter'})
-        sym_fmts = {s: book.add_format({'bg_color': bg, 'font_color': fg, 'align': 'center'}) for s, (bg, fg) in SYMBOL_COLORS.items()}
-        sym_fmts[NA] = book.add_format({'align': 'center'})
-        row_fmts = {s: book.add_format({'bg_color': bg, 'font_color': fg}) for s, (bg, fg) in SYMBOL_COLORS.items()}
-        cable_fmts = {k: book.add_format({'bg_color': bg, 'font_color': fg}) for k, (bg, fg) in CABLE_STATUS_COLORS.items()}
-        defect_fmts = {s: book.add_format({'bg_color': bg, 'font_color': fg, 'text_wrap': True, 'valign': 'top'}) for s, (bg, fg) in SYMBOL_COLORS.items()}
-        viewer_fmts = {k: book.add_format({'bg_color': c, 'font_color': '#000000', 'align': 'center'})
-                       for k, c in VIEWER_COLORS.items() if k in SYMBOLS}
+        cache = {}
+
+        def fmt(color=None, wrap=False, center=False):
+            key = (color, wrap, center)
+            if key not in cache:
+                props = {'valign': 'top'}
+                if color:
+                    props.update(bg_color=color[0], font_color=color[1])
+                if wrap:
+                    props['text_wrap'] = True
+                if center:
+                    props['align'] = 'center'
+                cache[key] = book.add_format(props)
+            return cache[key]
+
         for name, frame, cable_rows in sheet_plan(result, include_details):
-            if cable_rows is not None:
-                _write_cable_drawings_sheet(writer, frame, cable_rows, header_fmt, cable_fmts, defect_fmts)
-                continue
-            frame.to_excel(writer, sheet_name=name, index=False)
-            ws = writer.sheets[name]
-            for col, column in enumerate(frame.columns):
+            colors = sheet_colors(name, frame, cable_rows)
+            columns = list(frame.columns)
+            ws = book.add_worksheet(name)
+            writer.sheets[name] = ws
+            for col, column in enumerate(columns):
                 ws.write(0, col, column, header_fmt)
-                width = max([display_width(str(column))] + [display_width(_cell_text(v)) for v in frame[column]]) + 2
-                ws.set_column(col, col, min(width, 60))
-            if name == DETAIL_SHEET:
-                judge_col = list(frame.columns).index('判定')
-                for i, values in enumerate(frame.values.tolist(), start=1):
-                    fmt = row_fmts.get(values[judge_col])
-                    for col, value in enumerate(values):
-                        ws.write(i, col, None if pd.isna(value) else value, fmt)   # 欠損は空欄（書式だけ付ける）
-            elif name == LEGEND_SHEET:
-                sym_col = list(frame.columns).index('記号・語')
-                viewer_col = list(frame.columns).index('viewer の文字色')
-                for i, values in enumerate(frame.values.tolist(), start=1):
-                    if values[0] == '記号' and values[sym_col] in sym_fmts:
-                        ws.write(i, sym_col, values[sym_col], sym_fmts[values[sym_col]])
-                        ws.write(i, viewer_col, values[viewer_col], viewer_fmts[values[sym_col]])
+                ws.set_column(col, col, column_width(column, frame[column]))
+            wrap_always = set(DEFECT_COLUMNS) if name == CABLE_DRAWINGS_SHEET else set()
+            centered = name == LEGEND_SHEET
+            for i, values in enumerate(frame.astype(object).values.tolist()):
+                for col, (column, value) in enumerate(zip(columns, values)):
+                    value = None if (not isinstance(value, str) and pd.isna(value)) else value
+                    color = colors.get((i, column))
+                    wrap = column in wrap_always or (isinstance(value, str) and '\n' in value)
+                    ws.write(i + 1, col, value, fmt(color, wrap, centered and column in ('記号・語', 'viewer の文字色') and values[0] == '記号'))
             ws.freeze_panes(1, 1)
             if len(frame):
-                ws.autofilter(0, 0, len(frame), len(frame.columns) - 1)
+                ws.autofilter(0, 0, len(frame), len(columns) - 1)
     return output.getvalue()
-
-
-def _write_cable_drawings_sheet(writer, frame, rows, header_fmt, fmts, defect_fmts):
-    """ケーブル記載図面: 行の区分でセルを色分けする。ピンク＝展開接続図だけ（展開接続図のセット）、黄＝揃っていない（展開接続図とほかの図面のどれか／
-    展開接続図が無くほかのどれか。存在している図面のセル）、緑＝すべて揃っている。ケーブル番号のセルも行の区分の色。値の無いセルは色なし。
-    備考は色なし。不備の欄は、載せた記号のうち最も重いものの色（照合明細と同じ。折り返して表示）、空は色なし。"""
-    name = CABLE_DRAWINGS_SHEET
-    frame.to_excel(writer, sheet_name=name, index=False)
-    ws = writer.sheets[name]
-    for col, column in enumerate(frame.columns):
-        ws.write(0, col, column, header_fmt)
-        ws.set_column(col, col, min(max(display_width(str(v)) for v in [column, *frame[column]]) + 2, 60))
-    n_front = len(CABLE_DRAWINGS_COLUMNS) - len(DEFECT_COLUMNS)           # ケーブル番号・備考・図番の列
-    for i, (r, values) in enumerate(zip(rows, frame.values.tolist()), start=1):
-        for col, value in enumerate(values):
-            if col >= n_front:
-                symbol = r['defects'].get(CABLE_DRAWINGS_COLUMNS[col], ('', None))[1]
-                ws.write(i, col, value, defect_fmts[symbol] if value else None)
-            elif col == 1:
-                ws.write(i, col, value)                                   # 備考は色なし
-            else:
-                ws.write(i, col, value, fmts[r['status']] if (col == 0 or value) else None)
-    ws.freeze_panes(1, 1)
-    if len(frame):
-        ws.autofilter(0, 0, len(frame), len(frame.columns) - 1)

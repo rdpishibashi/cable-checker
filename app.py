@@ -14,9 +14,10 @@ from model.cable_extractor import dedupe_by_name, is_dwg_filename, is_target_fil
 from model.consistency import KIND_FAB, KIND_LIST, KIND_SCHEMATIC, KIND_WIRE, SET_393, SET_405, run_check
 from model.consistency_output import EXCEL_FILENAME as CHECK_FILENAME
 from model.consistency_output import build_workbook as build_check_workbook
-from model.consistency_output import preview_sheets as check_preview_sheets
+from model.consistency_output import sheet_colors as check_sheet_colors
+from model.consistency_output import sheet_plan as check_sheet_plan
 from view import cable_viewer
-from view.preview_layout import column_widths, sheet_select_width
+from view.preview_layout import column_widths, sheet_select_width, style_frame
 
 st.set_page_config(page_title="Cable-checker", page_icon="🔌", layout="wide")
 
@@ -160,7 +161,7 @@ def _drawing_options(files_405, files_393):
 def _render_check_preview(result, include_details):
     """出力する Excel の中身のプレビュー（シートの組み立ては `preview_sheets()`。ダウンロードする Excel と同じ関数）。
     シートを操作したら、枠を開いたままにする（on_change。無条件に開くと初回から開いてしまう）。"""
-    sheets = dict(check_preview_sheets(result, include_details=include_details))
+    sheets = {name: (frame, cable_rows) for name, frame, cable_rows in check_sheet_plan(result, include_details=include_details)}
     names = list(sheets)
     key, open_key = 'preview_sheet_check', 'preview_expanded_check'
 
@@ -169,10 +170,12 @@ def _render_check_preview(result, include_details):
 
     with st.expander("分析結果プレビュー", expanded=st.session_state.get(open_key, False)):
         sheet = st.selectbox("シートを選択", names, key=key, on_change=mark_expanded, width=sheet_select_width(names))
-        widths, table_width = column_widths(sheets[sheet])
+        frame, cable_rows = sheets[sheet]
+        widths, table_width = column_widths(frame)
         column_config = {col: st.column_config.Column(width=px) for col, px in widths.items()}
-        st.dataframe(sheets[sheet], width=table_width, hide_index=True, column_config=column_config,
-                     key='preview_table_check')
+        # Excel と同じ色（選んだシートだけ作る）。セル内の改行は st.dataframe では空白つなぎの1行に見える（Excel は改行・上詰め）
+        st.dataframe(style_frame(frame, check_sheet_colors(sheet, frame, cable_rows)), width=table_width, hide_index=True,
+                     column_config=column_config, key='preview_table_check')
 
 
 def _section_title(role, drawing, counts=None):

@@ -14,7 +14,7 @@ from .symbols import OK, RELATED, rank
 from .drawing_kinds import SET_405
 from .highlights import marks_of
 from .patterns import wire_pattern_regex
-from .schematic_reader import find_references
+from .schematic import find_references
 
 ROLE_SCHEMATIC = '展開接続図'
 ROLE_LIST = 'ケーブル一覧表'

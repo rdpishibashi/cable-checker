@@ -33,6 +33,7 @@ from model.consistency import run_check
 from model.symbols import SYMBOLS
 from model.drawing_analysis import analyze_drawing
 from model.patterns import pattern_resolutions
+from model import cable_drawings as CD
 from model.consistency_output import build_workbook, preview_sheets, sheet_colors
 from model.legend import legend_rows
 
@@ -666,8 +667,8 @@ def test_cable_drawings_sheet_shows_remarks_defects_and_the_yellow_status_m06004
     M65206: ケーブル製作図不備 `芯線 色: 展開接続図 × 合わない: (WH)`。一覧表の行が2つの M39012 は各行の頭に `EE6892-339-51C 行23 `・`行24 `。
     不備のあるケーブルは 120、不備の欄 170（2026-12-06 の細長い枠の上限 400 で 172 → 169、一部だけ当たった製作図で M65219 の製作図不備が増えて 170）、最大 1819 文字（Excel の1セルの上限 32767 に収まる）。区分の色: 展開接続図はあるが揃っていない68行は黄（青から変更）。"""
     from model import consistency_output as out
-    rows = {r['cable']: r for r in out.cable_drawing_rows(result)}
-    defects = out.cable_defects(result)
+    rows = {r['cable']: r for r in CD.cable_drawing_rows(result)}
+    defects = CD.cable_defects(result)
     assert len(defects) == 120 and sum(len(v) for v in defects.values()) == 170
     assert max(len(t) for v in defects.values() for t, _ in v.values()) < 32767
     m6004 = rows['M06004']['defects']

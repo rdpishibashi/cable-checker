@@ -223,7 +223,7 @@ def _finish(unit_cell, mod_cell, code_cell, units, m, codes):
 
 def near_text_hints(row, i, pick, unit_cell, mod_cell, code_cell):
     """端末 i のユニット・モジュール・機器符号が「？ 読めない」のとき、展開接続図の**このケーブルのすべての出現**のケーブル記号の中心から半径内
-    （`schematic_reader.NEAR_TEXT_RADIUS`）に、一覧表の値と同じ文字（完全一致。NFKC・空白・大小文字を無視。`GND` を含む値は除く）があれば、
+    （`schematic.reader.NEAR_TEXT_RADIUS`）に、一覧表の値と同じ文字（完全一致。NFKC・空白・大小文字を無視。`GND` を含む値は除く）があれば、
     そのセルの展開接続図の「？」の比較を「近くに同じ文字」の △（一致だが根拠が弱い）に置き換え、viewer 用に `cell.near` へ入れる。
     同じ文字（基準点）が複数の出現から見つかったら最も近い距離。照合に使わない出現（`#1780` のような `]` 形の記号）の近くも探す。
 

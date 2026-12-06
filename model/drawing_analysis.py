@@ -2,7 +2,7 @@
 
   1. `analyze_drawing(path, name)` — DXF を1回だけ読み、393 の3種類の読み取りを走らせて、図面ごとの dict にする
   2. `analyze_uploads(items_405, items_393)` — 393 のファイルに 1 を行い、405 のファイルは抽出だけを行い、一覧表の「接続図パターン」が指す
-     405 の図面だけを `schematic_reader.analyze_schematic()` で読む。結果は図面の dict の `schematic` に入る。ケーブル番号の抽出結果も返す
+     405 の図面だけを `schematic.analyze_schematic()` で読む。結果は図面の dict の `schematic` に入る。ケーブル番号の抽出結果も返す
 図面の dict の中身は `consistency.py` の docstring が正。
 """
 import os
@@ -17,7 +17,7 @@ from .cell_values import squash as _squash, values as _values
 from .drawing_geometry import load
 from .drawing_kinds import KIND_FAB, KIND_LIST, KIND_SCHEMATIC, KIND_WIRE, SET_393, SET_405
 from .patterns import schematic_targets
-from .schematic_reader import analyze_schematic
+from .schematic import analyze_schematic
 
 PHASE_DRAWINGS = 'ケーブル図の読み取り'
 PHASE_EXTRACT = '展開接続図の抽出'

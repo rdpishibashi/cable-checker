@@ -8,23 +8,22 @@
 画面の「分析結果プレビュー」と Excel は同じ `preview_sheets()` から作る（別実装にしない）。
 記号の色は他の比較ツールと同じ薄い配色（○＝薄い緑、△＝薄い黄、×＝薄いピンク、？＝薄い青、－＝色なし）。
 """
-import difflib
 import io
 import re
-import unicodedata
 
 import pandas as pd
 
 from . import cable_list_table, legend
 from .cable_compare import count_rows
+from .cable_drawings import (CABLE_ALL, CABLE_NO_405, CABLE_ONLY_405, CABLE_WITH_405, DEFECT_COLUMNS, DRAWING_COLUMNS, cable_drawing_rows)
 from .cell_values import SEP, codes as _codes, values as _values
 from .checks.items import ITEM_COLUMNS, ITEMS
 from .consistency import drawing_relations
-from .drawing_analysis import wno_cable_numbers
+from .drawing_index import INDEX_COLUMNS, index_misspellings, index_rows
 from .drawing_kinds import KIND_FAB, KIND_LIST, KIND_SCHEMATIC, KIND_WIRE, SET_393, SET_405
 from .excel_output import display_width
-from .patterns import fab_drawings_by_cable, pattern_resolutions
-from .symbols import EXCEL_COLORS, NG, SYMBOLS, UNREAD, VIEWER_COLORS, WEAK, worst
+from .patterns import pattern_resolutions
+from .symbols import EXCEL_COLORS, SYMBOLS, VIEWER_COLORS
 from .wire_number_table import split_unit_terminal
 
 EXCEL_FILENAME = 'cable_consistency.xlsx'
@@ -46,18 +45,9 @@ FIXED_SHEET_NAMES = [INDEX_SHEET, RELATION_SHEET, CABLE_DRAWINGS_SHEET, DETAIL_S
                      SUMMARY_SHEET, LEGEND_SHEET]
 # 「照合詳細を含む」がオフのときのシート（照合明細より前）
 BASIC_SHEET_NAMES = FIXED_SHEET_NAMES[:FIXED_SHEET_NAMES.index(DETAIL_SHEET)]
-INDEX_COLUMNS = ['図面の種類', '図番', 'タイトル', 'サブタイトル', 'ケーブル数', '備考']
-OTHER_KIND = 'その他'                                                         # 図面の種類が決まらなかった図面
-# 図面一覧の並び: 図面の種類（この順。複数の種類を持つ図面は最初の種類）ごとに、図番の ABC 順。その他は最後
-INDEX_KIND_ORDER = [KIND_SCHEMATIC, KIND_LIST, KIND_WIRE, KIND_FAB]
 REMARK_COLUMN = '備考'
-DEFECT_SCHEMATIC, DEFECT_LIST, DEFECT_WIRE, DEFECT_FAB = '展開接続図不備', 'ケーブル一覧表不備', '線番設定表不備', 'ケーブル製作図不備'
-DEFECT_COLUMNS = [DEFECT_SCHEMATIC, DEFECT_LIST, DEFECT_WIRE, DEFECT_FAB]
-DRAWING_COLUMNS = [KIND_SCHEMATIC, KIND_LIST, KIND_WIRE, KIND_FAB]            # 図番の列
 CABLE_DRAWINGS_COLUMNS = ['ケーブル番号', REMARK_COLUMN, *DRAWING_COLUMNS, *DEFECT_COLUMNS]
-DEFECT_SYMBOLS = (NG, UNREAD, WEAK)                                           # 不備の欄に載せる比較の記号（○・－・比較なしは載せない）
 # 「ケーブル記載図面」の行の区分 → セルの色（背景, 文字）。薄い配色（Tools/CLAUDE.md の Excel Output Pattern）
-CABLE_ONLY_405, CABLE_WITH_405, CABLE_NO_405, CABLE_ALL = '405only', 'with405', 'no405', 'all'
 CABLE_STATUS_COLORS = {
     CABLE_ONLY_405: ('#FEF1F5', '#9C0006'),     # 展開接続図だけ＝ピンク
     CABLE_WITH_405: ('#FFF6D5', '#9C6500'),     # 展開接続図と、ほかの図面のどれか（揃っていない）＝黄
@@ -73,11 +63,7 @@ CABLE_DRAWINGS_COLOR_NOTE = [
     '青＝図面から読み取れず、図面での確認が必要',
 ]
 
-# 図面一覧のタイトル・サブタイトルの誤記（赤字）。タイトル・サブタイトルは図面の種類ごとに決まった文言がある（図面の種類 → 正しい文言）
 RED_TEXT = (None, '#FF0000')                                                  # 背景なしの赤字（sheet_colors の (背景, 文字)。背景が None なら塗らない）
-TITLE_EXPECTED = {KIND_SCHEMATIC: 'ELECTRICAL SCHEMATIC DIAGRAM', KIND_FAB: 'ケーブル製作図', KIND_WIRE: '線番設定表'}
-SUBTITLE_EXPECTED = {KIND_LIST: 'ケーブル一覧表'}
-MISSPELLING_MIN_RATIO = 0.8                                                   # 正しい文言とこれ以上似ているものだけ誤記とみなす（別の文言は誤記ではない）
 
 SUMMARY_COLUMNS = ['項目', *SYMBOLS, '件数']
 DETAIL_COLUMNS = ['ケーブル番号', '一覧表の図番', '一覧表の行', '項目', '判定', '一覧表の値', '線番設定表の値', '製作図の値',
@@ -308,171 +294,9 @@ def pattern_frame(result):
     return _apply(frame, ['備考'], groups=(), items=(' ／ ',))          # 備考は参照元の文字を ` ／ ` でつないだもの（文の中の `,`・`／` は分けない）
 
 
-def _wno_cables(rows):
-    """一覧表・線番設定表の行の「W No.」（ケーブル番号）欄にあるユニークなケーブル番号の数（`table_cables` と同じ `wno_cable_numbers`）。"""
-    return len(wno_cable_numbers(rows))
-
-
-_FAB_TITLE = re.compile('ケ[ーｰ\\-‐−–—]ブル製作図')                    # `ケ－ブル製作図`（長音が全角ハイフン）も NFKC 後の `-` で受ける
-
-
-def _kind_from_title(drawing_set, extract):
-    """種類が決まらなかった図面（照合に使っておらず、読み取りの種類が付かなかったもの）の図面の種類を、タイトルから決める（図面一覧の表示だけ。照合には使わない）。
-
-    展開接続図（405 のセット）: タイトルに `ELECTRICAL SCHEMATIC`（`DAGRAM` の誤記も可）があり、タイトル・サブタイトルに `DIAGRAM LIST` が無いもの
-    （`DIAGRAM LIST` は図面の一覧表で、展開接続図ではない。EE5207-405A）。ケーブル製作図（393 のセット）: タイトルが `ケーブル製作図`（表が見つからない図面。EE3298-568-01A）。
-    Returns: 図面の種類、または None。"""
-    squash = lambda s: re.sub(r'\s+', '', unicodedata.normalize('NFKC', s or '')).upper()   # noqa: E731
-    title, whole = squash(extract.get('title')), squash(extract.get('title')) + squash(extract.get('subtitle'))
-    if drawing_set == SET_405 and 'ELECTRICALSCHEMATIC' in title and 'DIAGRAMLIST' not in whole:
-        return KIND_SCHEMATIC
-    if drawing_set == SET_393 and _FAB_TITLE.search(title):
-        return KIND_FAB
-    return None
-
-
-def _text_key(text):
-    """文言の比較用: NFKC（全角・半角の違いを無くす）・空白の連続を1つに。大文字小文字・長音とハイフンなど、文字コードの違いは残す。"""
-    return re.sub(r'\s+', ' ', unicodedata.normalize('NFKC', text or '')).strip()
-
-
-def index_misspellings(kinds, title, subtitle):
-    """図面一覧のタイトル・サブタイトルの誤記。図面の種類ごとに決まった文言（`TITLE_EXPECTED`・`SUBTITLE_EXPECTED`）と、全角・半角の違いを除いて
-    文字コードが一致せず、かつ似ている（`MISSPELLING_MIN_RATIO`）ものが誤記（`DAGRAM`・長音が全角ハイフンの `ケ－ブル` など）。似ていない別の文言は誤記にしない。
-
-    Args:
-        kinds: 図面の種類のリスト（最初に当てはまるものを使う）。
-    Returns: {'タイトル' または 'サブタイトル': 正しい文言}（誤記のあるものだけ）。"""
-    found = {}
-    for column, text, expected_by_kind in (('タイトル', title, TITLE_EXPECTED), ('サブタイトル', subtitle, SUBTITLE_EXPECTED)):
-        expected = next((expected_by_kind[k] for k in kinds if k in expected_by_kind), None)
-        if not expected or not text:
-            continue
-        key = _text_key(text)
-        if key != _text_key(expected) and difflib.SequenceMatcher(None, key.upper(), _text_key(expected).upper()).ratio() >= MISSPELLING_MIN_RATIO:
-            found[column] = expected
-    return found
-
-
-def _index_kinds(drawing, extract):
-    """図面一覧の「図面の種類」の並び（`INDEX_KIND_ORDER` の順）。読み取りの種類が無ければタイトルから（`_kind_from_title`）、それも無ければ `その他`。"""
-    kinds = list(drawing['kinds']) or [k for k in (_kind_from_title(drawing.get('set'), extract),) if k]
-    return sorted(kinds, key=INDEX_KIND_ORDER.index) or [OTHER_KIND]
-
-
-def _index_cable_counts(drawing, extract):
-    """図面一覧の「図面の種類」と「ケーブル数」。種類ごとに1行（複数の種類は改行で並べる）。
-    展開接続図: 図面にあるユニークなケーブル番号の数／ケーブル製作図: 図面にある表の数（線で結ばれた左右の表の組。`fab_tables`）／線番設定表・ケーブル一覧表: W No. 欄のユニークなケーブル番号の数。
-    種類が決まらない図面は、タイトルから決める（`_kind_from_title`）。それも無ければ `その他`（図面にあるユニークなケーブル番号の数）。Returns: (図面の種類の文字列, ケーブル数〈種類が1つなら整数、複数なら改行で並べた文字列〉)。"""
-    unique = len({c['cable'] for c in extract['cables']})
-    counts = {KIND_SCHEMATIC: unique, KIND_FAB: drawing.get('fab_tables', 0),
-              KIND_WIRE: _wno_cables(drawing['wire_rows']), KIND_LIST: _wno_cables(drawing['list_rows'])}
-    kinds = _index_kinds(drawing, extract)
-    numbers = [counts.get(k, unique) for k in kinds]
-    return '\n'.join(kinds), numbers[0] if len(numbers) == 1 else '\n'.join(str(n) for n in numbers)
-
-
 def index_frame(result):
-    """抽出した図面の一覧。図面の種類ごと（展開接続図 → ケーブル一覧表 → 線番設定表 → ケーブル製作図 → その他。複数の種類を持つ図面は最初の種類）に、図番の ABC 順。
-    列は 図面の種類（先頭）・図番・タイトル・サブタイトル・ケーブル数・備考。"""
-    unused = set(result['unused'])
-    extracts = {(drawing_set, r['drawing_number']): r for drawing_set, results in result['extracts'].items() for r in results}
-    rows = []
-    for d in result['drawings']:
-        e = extracts[(d['set'], d['drawing_number'])]
-        remark = [x for x, on in (('文字が無い', d['no_text']), ('照合に使っていない', d['drawing_number'] in unused)) if on]
-        kinds, count = _index_cable_counts(d, e)
-        for column, expected in index_misspellings(_index_kinds(d, e), e['title'], e['subtitle']).items():
-            remark.append(f"{column}の誤記（{e['title' if column == 'タイトル' else 'subtitle']} → {expected}）")
-        first = min((INDEX_KIND_ORDER.index(k) for k in _index_kinds(d, e) if k in INDEX_KIND_ORDER), default=len(INDEX_KIND_ORDER))
-        rows.append((first, d['drawing_number'], [kinds, d['drawing_number'], e['title'], e['subtitle'], count, '\n'.join(remark)]))
-    return pd.DataFrame([r for _first, _name, r in sorted(rows, key=lambda x: x[:2])], columns=INDEX_COLUMNS)
-
-
-def cable_remarks(result):
-    """ケーブル番号 → 備考（抽出結果の備考を、展開接続図のセット → ケーブル図のセットの図番順に、重複を除いて改行でつなぐ）。"""
-    found = {}
-    for drawing_set in (SET_405, SET_393):
-        for r in result['extracts'][drawing_set]:
-            for c in r['cables']:
-                if c['remark'] and c['remark'] not in found.setdefault(c['cable'], []):
-                    found[c['cable']].append(c['remark'])
-    return {cable: '\n'.join(remarks) for cable, remarks in found.items()}
-
-
-def _defect_column(item):
-    """照合明細の「項目」が入る不備の欄。図面の対応の `一覧表`・`製作図` はどの欄にも入らない（None）。"""
-    if item == '展開接続図':
-        return DEFECT_SCHEMATIC
-    if item.startswith('端末') or item.startswith('ケーブル '):
-        return DEFECT_LIST
-    if item.startswith('線番設定表 '):
-        return DEFECT_WIRE
-    if item.startswith('芯線 '):
-        return DEFECT_FAB
-    return None
-
-
-def cable_defects(result):
-    """ケーブルごとの不備。照合明細の比較（`details` の `comparisons`）のうち、記号が × ・？・△ のものを1行ずつ `項目: 図面の種別 記号 根拠` にし、
-    項目で決まる欄に入れる（○・－・比較の無いセルは載せない。根拠の文字列を分けず、比較の構造から作る）。
-
-    Returns: {ケーブル番号: {欄名: (改行でつないだ文字列, 載せた記号の最も重いもの)}}。不備の無い欄は含まない。一覧表に無いケーブル（一覧表の図番が空）は含まない。
-    一覧表の行が2つ以上あるケーブルは、各行の頭に `図番 行n ` を付ける。"""
-    list_rows = {}
-    for d in result['details']:
-        if d['一覧表の図番']:
-            list_rows.setdefault(d['ケーブル番号'], set()).add((d['一覧表の図番'], d['一覧表の行']))
-    lines = {}
-    for d in result['details']:
-        column = _defect_column(d['項目'])
-        if column is None or not d['一覧表の図番']:
-            continue
-        prefix = f"{d['一覧表の図番']} 行{d['一覧表の行']} " if len(list_rows[d['ケーブル番号']]) > 1 else ''
-        for kind, symbol, basis in d['comparisons']:
-            if symbol in DEFECT_SYMBOLS:
-                lines.setdefault(d['ケーブル番号'], {}).setdefault(column, []).append((symbol, f"{prefix}{d['項目']}: {kind} {symbol} {basis}"))
-    return {cable: {column: ('\n'.join(t for _, t in items), worst(s for s, _ in items)) for column, items in columns.items()}
-            for cable, columns in lines.items()}
-
-
-def cable_drawing_rows(result):
-    """ケーブルごとに、そのケーブルが記載されている図面と、備考・不備。
-
-    Returns: [{'cable', 'remark', 'drawings': {列名: [図番…]}, 'defects': {欄名: (文字列, 記号)}, 'status'}]（ケーブル番号の昇順）。列は 展開接続図（405 の抽出でそのケーブル番号がある図面）・
-    ケーブル一覧表・線番設定表（393 の抽出でそのケーブル番号がある図面の種類。一覧表・線番設定表は表の W No. 列のケーブル）・ケーブル製作図（一覧表の製作図パターンが
-    当たった製作図。製作図にはケーブル番号が書かれていないので、一覧表経由。ケーブル番号が書かれた製作図があればそれも）。
-    status: 展開接続図だけ＝405only／展開接続図とほかのどれか＝with405／展開接続図が無くほかのどれか＝no405／4つすべて＝all。"""
-    kinds = {d['drawing_number']: d['kinds'] for d in result['drawings']}
-    cables = {}
-
-    def slot(cable):
-        return cables.setdefault(cable, {c: set() for c in DRAWING_COLUMNS})
-    for r in result['extracts'][SET_405]:
-        for c in r['cables']:
-            slot(c['cable'])[KIND_SCHEMATIC].add(r['drawing_number'])
-    for r in result['extracts'][SET_393]:
-        for c in r['cables']:
-            for kind in kinds.get(r['drawing_number'], []):
-                if kind in (KIND_LIST, KIND_WIRE, KIND_FAB):
-                    slot(c['cable'])[kind].add(r['drawing_number'])
-    for cable, names in fab_drawings_by_cable(result['drawings']).items():
-        if cable in cables:
-            cables[cable][KIND_FAB].update(names)
-    remarks, defects = cable_remarks(result), cable_defects(result)
-    rows = []
-    for cable in sorted(cables):
-        found = cables[cable]
-        others = [found[k] for k in (KIND_LIST, KIND_WIRE, KIND_FAB)]
-        if found[KIND_SCHEMATIC] and all(others):
-            status = CABLE_ALL
-        elif found[KIND_SCHEMATIC]:
-            status = CABLE_WITH_405 if any(others) else CABLE_ONLY_405
-        else:
-            status = CABLE_NO_405
-        rows.append({'cable': cable, 'remark': remarks.get(cable, ''), 'drawings': {k: sorted(v) for k, v in found.items()},
-                     'defects': defects.get(cable, {}), 'status': status})
-    return rows
+    """抽出した図面の一覧（判定は `drawing_index.index_rows()`）。列は 図面の種類（先頭）・図番・タイトル・サブタイトル・ケーブル数・備考。"""
+    return pd.DataFrame(index_rows(result), columns=INDEX_COLUMNS)
 
 
 def cable_drawings_frame(result, rows=None):

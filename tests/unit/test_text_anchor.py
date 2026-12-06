@@ -1,4 +1,4 @@
-"""文字の基準点（text_anchor）が、読み取り（drawing_geometry・schematic_reader）と viewer（cable_preview）で一致する。
+"""文字の基準点（text_anchor）が、読み取り（drawing_geometry・schematic/geometry）と viewer（cable_preview）で一致する。
 
 守るもの: viewer の強調は「基準点＋文字」で読み取りの文字を指す。msp の文字・位置合わせ付き TEXT・MTEXT・ブロック内・入れ子ブロック・
 回転した INSERT の中の文字で、3つの経路が同じ基準点を出すこと（文字幅の見積もりに頼らない）。
@@ -8,7 +8,8 @@ import unicodedata
 
 import ezdxf
 
-from model import cable_preview, drawing_geometry, schematic_reader
+from model import cable_preview, drawing_geometry
+from model.schematic import geometry as schematic_geometry
 
 
 def _doc():
@@ -40,7 +41,7 @@ def test_anchor_is_identical_in_geometry_schematic_and_viewer(tmp_path):
     path = tmp_path / 'x.dxf'
     path.write_bytes(data)
     geo = drawing_geometry.load(str(path))
-    sch, _doc_ = schematic_reader.load(str(path))
+    sch, _doc_ = schematic_geometry.load(str(path))
     base = cable_preview.render_base_svg(data)
     want = {unicodedata.normalize('NFKC', t.s).strip(): t.ref for t in geo.txts}
     assert set(want) == {'PLAIN', 'CENTER', 'MTEXT', 'OUTERTXT', 'INNERTXT'}

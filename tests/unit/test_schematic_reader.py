@@ -589,6 +589,76 @@ def test_connector_name_is_the_label_centred_over_the_frame_when_two_labels_are_
     assert term['connector'] == 'INPUT'
 
 
+def _stacked_frames(tmp_path, vertical=False):
+    """名前が枠の左（縦の芯線なら下）に書かれた、積まれた2つの枠（EE6892-610-01B の CN2 と HV INPUT）。vertical=False: 横の芯線。下の枠が (477,447.7)-(483,451.7)。"""
+    doc = ezdxf.new('R2010', setup=True)
+    msp = doc.modelspace()
+    if not vertical:
+        _box(msp, 477, 447.7, 483, 451.7)
+        _box(msp, 477, 452.7, 483, 456.7)
+        _text(msp, 'CN2', 474, 449.7, ap=6)
+        _text(msp, 'HV INPUT', 474, 454.7, ap=6)
+    else:
+        _box(msp, 447.7, 477, 451.7, 483)
+        _box(msp, 452.7, 477, 456.7, 483)
+        _text(msp, 'CN2', 449.7, 474, ap=8)
+        _text(msp, 'HV INPUT', 454.7, 474, ap=8)
+    path = tmp_path / 'EE0000-405-01A.dxf'
+    doc.saveas(path)
+    g, _doc = sr.load(str(path))
+    return g
+
+
+def test_connector_name_above_a_stacked_frame_belongs_to_that_frame_and_the_label_beside_is_used_m65212(tmp_path):
+    """守るもの: コネクタ枠のすぐ上の文字が、さらに上に積まれた別の枠と同じ高さなら、その枠の名前なので採らず、芯線と反対側の同じ高さの文字（CN2）を名前にする
+    （以前は CN2 の枠の名前が一段上の `HV INPUT` になり、M65212 の端末1 の機器符号が不整合になった。実図面 EE6892-610-01B）。上の枠は自分の名前を持つ。"""
+    g = _stacked_frames(tmp_path)
+    rects = sr.axis_rects(g)
+    assert sr.terminal_at(g, rects, (483, 449.7), (-1.0, 0.0))['connector'] == 'CN2'
+    assert sr.terminal_at(g, rects, (483, 454.7), (-1.0, 0.0))['connector'] == 'HV INPUT'
+
+
+def test_connector_name_beside_a_vertical_wire_frame_is_taken_from_the_opposite_side(tmp_path):
+    """守るもの: 縦の芯線でも同じ（積まれた枠＝左に並ぶ枠の名前を採らず、芯線と反対側＝下の同じ横位置の文字を名前にする）。"""
+    g = _stacked_frames(tmp_path, vertical=True)
+    rects = sr.axis_rects(g)
+    term = sr.terminal_at(g, rects, (449.7, 483), (0.0, -1.0))
+    assert term['connector'] == 'CN2'
+
+
+def test_connector_without_a_label_above_takes_the_label_on_the_opposite_side_but_not_unrelated_text(tmp_path):
+    """守るもの: 枠の上に名前が無いときだけ、芯線と反対側の同じ高さの文字を名前にする。同じ高さに文字が無ければ名前は無いまま。"""
+    doc = ezdxf.new('R2010', setup=True)
+    msp = doc.modelspace()
+    _box(msp, 477, 447.7, 483, 451.7)
+    _text(msp, 'CN15', 474, 449.7, ap=6)
+    _text(msp, 'FAR', 471, 470, ap=6)
+    path = tmp_path / 'EE0000-405-01A.dxf'
+    doc.saveas(path)
+    g, _doc = sr.load(str(path))
+    assert sr.terminal_at(g, sr.axis_rects(g), (483, 449.7), (-1.0, 0.0))['connector'] == 'CN15'
+    doc2 = ezdxf.new('R2010', setup=True)
+    _box(doc2.modelspace(), 477, 447.7, 483, 451.7)
+    _text(doc2.modelspace(), 'FAR', 471, 470, ap=6)
+    path2 = tmp_path / 'EE0000-405-02A.dxf'
+    doc2.saveas(path2)
+    g2, _doc2 = sr.load(str(path2))
+    assert sr.terminal_at(g2, sr.axis_rects(g2), (483, 449.7), (-1.0, 0.0))['connector'] is None
+
+
+def test_label_above_a_lone_frame_is_still_the_name_even_with_a_label_beside(tmp_path):
+    """守るもの: 枠の上の名前が、積まれた別の枠のものでなければ今までどおり名前にする（反対側の同じ高さの文字を優先しない。優先すると色ラベルなどを拾う）。"""
+    doc = ezdxf.new('R2010', setup=True)
+    msp = doc.modelspace()
+    _box(msp, 477, 447.7, 483, 451.7)
+    _text(msp, 'CN9', 480, 454.2, ap=5)
+    _text(msp, '(BK)', 471, 449.7, ap=6)
+    path = tmp_path / 'EE0000-405-01A.dxf'
+    doc.saveas(path)
+    g, _doc = sr.load(str(path))
+    assert sr.terminal_at(g, sr.axis_rects(g), (483, 449.7), (-1.0, 0.0))['connector'] == 'CN9'
+
+
 # ---------------------------------------------------------------- コネクタ・端子で途切れたユニットの枠
 
 def build_gapped_frame(tmp_path, covered=True, name='EE0000-405-01A'):

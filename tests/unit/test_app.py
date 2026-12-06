@@ -198,6 +198,24 @@ def test_405_set_with_filler_393_runs_extraction_and_comparison(tmp_path):
         ['M39001', 'EE1234-405-01A', '', '', ''], ['M65A61', 'EE1234-405-01A', '', '', '']]
 
 
+def test_cable_drawings_sheet_shows_the_color_note_under_the_sheet_select_and_only_for_that_sheet(tmp_path):
+    """守るもの（ユーザー要求 2026-12-06）: 「分析結果プレビュー」で「ケーブル記載図面」を選んだときだけ、プルダウンの下に色の意味の説明を出す
+    （ケーブル番号の緑・黄・ピンクと、不備の欄の赤・黄・青）。ほかのシートでは出さない。文言は `consistency_output.CABLE_DRAWINGS_COLOR_NOTE`。"""
+    from model.consistency_output import CABLE_DRAWINGS_COLOR_NOTE
+    at = run_app([(SCH_NAME, dxf_bytes(tmp_path, ['W No.M39001']))], filler_393(tmp_path))
+    run_check_click(at)
+    assert not at.error
+    note = '  \n'.join(CABLE_DRAWINGS_COLOR_NOTE)                                                  # 2つの説明は別の行（1つの caption の中の改行。段落の隙間は空けない）
+    assert note not in values(at.caption)                                                         # 既定のシート（図面一覧）では出ない
+    at.selectbox(key='preview_sheet_check').select('ケーブル記載図面').run()
+    assert note in values(at.caption) and values(at.caption).count(note) == 1
+    joined = ''.join(CABLE_DRAWINGS_COLOR_NOTE)
+    for word in ('緑', '黄', 'ピンク', '赤', '青'):
+        assert word in joined
+    at.selectbox(key='preview_sheet_check').select('図面の関係').run()
+    assert note not in values(at.caption)
+
+
 def test_393_set_with_filler_405_runs_the_consistency_check_without_schematics(tmp_path):
     """守るもの: 一覧表だけのケーブル図でも、展開接続図の列は －、ケーブル番号は「ケーブル図だけ」。"""
     at = run_app([('EE0098-405-99A.dxf', dxf_bytes(tmp_path, ['dummy']))], [(CHECK_NAME, cable_list_dxf_bytes(tmp_path))])
@@ -232,7 +250,8 @@ def test_both_sets_check_the_schematic_pointed_at_by_the_list_and_report_unused(
     assert set(at.dataframe[0].value['図番']) == {'EE1234-405-01A'}
     at.selectbox(key='preview_sheet_check').select('図面一覧').run()
     index = at.dataframe[0].value
-    assert index['セット'].tolist() == ['展開接続図（405）', '展開接続図（405）', 'ケーブル図（393）']
+    assert 'セット' not in index.columns and list(index.columns)[0] == '図面の種類'                 # 「セット」欄は無く、図面の種類が先頭（ユーザー指示 2026-12-06）
+    assert index['図面の種類'].tolist() == ['展開接続図', 'ケーブル一覧表', 'その他']                    # 種類の順。一覧表が指さない 405（照合に使っていない）は種類なし＝その他（最後）
     assert index[index['図番'] == 'EE5555-999-09A'].iloc[0]['備考'] == '照合に使っていない'
 
 

@@ -26,7 +26,7 @@ def make_result():
     """393 の連鎖＋展開接続図。色（製作図 (WH) と 405 (BK)）だけ × になる。線番設定表にだけあるケーブルの行も足す。"""
     drawings = with_schematic(build(), keep_wire_table=True, row={'端末2_モジュール': 'R1'})
     by_name(drawings, FAB_NAME).update(
-        fab_texts=['R2-3.5', 'CONN', 'ACCESSORY CABLE'],
+        fab_tables=2, fab_texts=['R2-3.5', 'CONN', 'ACCESSORY CABLE'],
         fab_conns=[{'端の数': 2, '端1_表': 'CN1', '端1_位置': '左', '端1_行': 1, '端1_線番': '*1', '端1_PIN No.': '',
                     '端2_表': 'CN2', '端2_位置': '右', '端2_行': 1, '端2_線番': '', '端2_PIN No.': 'A',
                     'ラベル': '(BK)', '削除されたラベル': ''},
@@ -190,16 +190,20 @@ def test_pattern_sheet_shows_pattern_resolution():
 
 # ---------------------------------------------------------------- 図面一覧・ケーブル記載図面
 
-def test_index_sheet_lists_the_drawings_of_both_sets_with_titles_kinds_and_remarks():
-    """守るもの: 図面一覧は展開接続図のセット → ケーブル図のセットの順（それぞれ図番順）で、タイトル・図面の種類・ケーブル数・備考を持つ。"""
+def test_index_sheet_lists_the_drawings_of_both_sets_with_kind_first_and_cable_counts_by_kind():
+    """守るもの（ユーザー指示 2026-12-06）: 図面一覧は展開接続図のセット → ケーブル図のセットの順（それぞれ図番順）。「セット」欄は無く、「図面の種類」が先頭。
+    ケーブル数は種類ごとの定義 — 展開接続図: 図面にあるユニークなケーブル番号の数／ケーブル製作図: 図面にある表の数（以前は抽出結果のケーブル番号の数で 0）／
+    線番設定表・ケーブル一覧表: W No. 欄のユニークなケーブル番号の数。種類が決まらない図面は `その他`。
+    並びは図面の種類ごと（展開接続図 → ケーブル一覧表 → 線番設定表 → ケーブル製作図 → その他）に図番の ABC 順（ユーザー指示 2026-12-06）。"""
     index = dict(preview_sheets(make_result()))[out.INDEX_SHEET]
-    assert list(index.columns) == out.INDEX_COLUMNS
-    assert index['図番'].tolist() == [SCH_NAME, 'EE0002-002-02A', FAB_NAME, WIRE_NAME, LIST_NAME]
+    assert list(index.columns) == out.INDEX_COLUMNS == ['図面の種類', '図番', 'タイトル', 'サブタイトル', 'ケーブル数', '備考']
+    assert index['図番'].tolist() == [SCH_NAME, LIST_NAME, WIRE_NAME, FAB_NAME, 'EE0002-002-02A']            # 種類の順（展開接続図 → 一覧表 → 線番設定表 → 製作図 → その他）
     sch = index.iloc[0]
-    assert (sch['セット'], sch['タイトル'], sch['図面の種類'], sch['ケーブル数']) == (
-        '展開接続図（405）', 'ELECTRICAL SCHEMATIC DIAGRAM', '展開接続図', 2)
+    assert (sch['図面の種類'], sch['タイトル'], sch['ケーブル数']) == ('展開接続図', 'ELECTRICAL SCHEMATIC DIAGRAM', 2)
     lst = index[index['図番'] == LIST_NAME].iloc[0]
-    assert (lst['セット'], lst['サブタイトル'], lst['図面の種類'], lst['ケーブル数']) == ('ケーブル図（393）', 'ケーブル一覧表', 'ケーブル一覧表', 1)
+    assert (lst['図面の種類'], lst['サブタイトル'], lst['ケーブル数']) == ('ケーブル一覧表', 'ケーブル一覧表', 1)
+    assert [(k, n) for k, n in zip(index['図面の種類'], index['ケーブル数'])] == [
+        ('展開接続図', 2), ('ケーブル一覧表', 1), ('線番設定表', 2), ('ケーブル製作図', 2), ('その他', 0)]
     assert index[index['図番'] == 'EE0002-002-02A'].iloc[0]['備考'] == '照合に使っていない'
     assert (index['備考'] == '').sum() == 4
 
@@ -226,6 +230,98 @@ def test_cable_drawings_sheet_lists_the_drawings_that_carry_each_cable_and_its_f
         ['M99999', '備考M99999', '', '', WIRE_NAME, '', '', '', '', '']]
 
 
+def test_index_sheet_is_sorted_by_kind_then_drawing_number_across_both_sets():
+    """守るもの（ユーザー指示 2026-12-06）: 図面一覧は「図面の種類」ごとに図番の ABC 順。種類の順は 展開接続図 → ケーブル一覧表 → 線番設定表 → ケーブル製作図 → その他。
+    セットは並びに関係しない（種類のない 405 と 393 の図面は、同じ「その他」の中で図番順）。複数の種類を持つ図面は最初の種類の位置に置く。"""
+    from tests.unit.test_consistency import drawing
+    def d(name, kinds, drawing_set='393'):
+        return drawing(name, kinds=kinds, set=drawing_set)
+    drawings = [d('EE9-005', ['ケーブル製作図']), d('EE9-001', []), d('EE9-004', ['線番設定表']), d('EE9-002', ['展開接続図'], '405'), d('EE9-000', [], '405'),
+                d('EE9-009', ['ケーブル一覧表', '線番設定表']), d('EE9-003', ['ケーブル一覧表']), d('EE9-001A', ['展開接続図'], '405')]
+    extracts = {'405': [extract(x['drawing_number'], []) for x in drawings if x['set'] == '405'],
+                '393': [extract(x['drawing_number'], []) for x in drawings if x['set'] == '393']}
+    result = {'drawings': drawings, 'extracts': extracts, 'unused': []}
+    index = out.index_frame(result)
+    assert index['図番'].tolist() == ['EE9-001A', 'EE9-002', 'EE9-003', 'EE9-009', 'EE9-004', 'EE9-005', 'EE9-000', 'EE9-001']
+
+
+@pytest.mark.parametrize('drawing_set, title, subtitle, expect', [
+    ('405', 'ELECTRICAL SCHEMATIC DIAGRAM', 'Ｉ／Ｆ ＢＯＸ ＦＡＮ ＡＬＡＲＭ', '展開接続図'),             # 展開接続図（照合に使っていなくても）
+    ('405', 'ELECTRICAL SCHEMATIC DAGRAM', 'ＥＴＨＥＲＣＡＴ（Ｒ１）', '展開接続図'),                  # EE6892-405-17A の `DAGRAM` の誤記も
+    ('405', 'ELECTRICAL SCHEMATIC DIAGRAM', 'ＭＯＤＵＬＥ Ｒ１ ＤＩＡＧＲＡＭ ＬＩＳＴ', 'その他'),      # 図面の一覧（`DIAGRAM LIST`）は展開接続図ではない。EE5207-405A
+    ('405', '', '', 'その他'),
+    ('393', 'ケーブル製作図', '', 'ケーブル製作図'),                                                  # 表が見つからない製作図（EE3298-568-01A）
+    ('393', 'ケ－ブル製作図', '', 'ケーブル製作図'),                                                  # 長音が全角ハイフン（EE3298-574-02A）
+    ('393', 'ラベル仕様書', '', 'その他'),
+    ('393', 'ELECTRICAL SCHEMATIC DIAGRAM', '', 'その他'),                                            # セットが違えば当てはめない
+])
+def test_index_kind_of_a_drawing_without_a_read_kind_comes_from_its_title(drawing_set, title, subtitle, expect):
+    """守るもの（ユーザー指摘 2026-12-06）: 照合に使っていない展開接続図（一覧表の接続図パターンが指さない 405）や、表が見つからない製作図は、読み取りの種類が付かず `その他` になっていた。
+    図面一覧の「図面の種類」は、種類が付かなかった図面に限り、タイトルから決める（`ELECTRICAL SCHEMATIC`・`ケーブル製作図`。`DIAGRAM LIST` を含むものは展開接続図から除く）。"""
+    drawing = {'drawing_number': 'EE0000-000-00A', 'set': drawing_set, 'kinds': [], 'list_rows': [], 'wire_rows': []}
+    ext = {'drawing_number': 'EE0000-000-00A', 'title': title, 'subtitle': subtitle, 'cables': []}
+    assert out._index_cable_counts(drawing, ext)[0] == expect
+    drawing['kinds'] = ['線番設定表']                                                                # 読み取りの種類が付いていれば、そちらが優先（タイトルは見ない）
+    assert out._index_cable_counts(drawing, ext)[0] == '線番設定表'
+
+
+@pytest.mark.parametrize('kinds, title, subtitle, expect', [
+    (['ケーブル製作図'], 'ケ－ブル製作図', '', {'タイトル': 'ケーブル製作図'}),                                   # 長音が全角ハイフン（NFKC で `-`）＝文字コードの違い
+    (['ケーブル製作図'], 'ケーブル製作図', '', {}),
+    (['展開接続図'], 'ELECTRICAL SCHEMATIC DAGRAM', 'ＥＴＨＥＲＣＡＴ（Ｒ１）', {'タイトル': 'ELECTRICAL SCHEMATIC DIAGRAM'}),
+    (['展開接続図'], 'ＥＬＥＣＴＲＩＣＡＬ　ＳＣＨＥＭＡＴＩＣ　ＤＩＡＧＲＡＭ', '', {}),                       # 全角・半角の違いは誤記にしない
+    (['展開接続図'], 'electrical schematic diagram', '', {'タイトル': 'ELECTRICAL SCHEMATIC DIAGRAM'}),     # 大文字小文字は文字コードが違う
+    (['展開接続図'], 'SYSTEM INTERLOCK', '', {}),                                                            # 似ていない別の文言は誤記ではない
+    (['ケーブル一覧表'], 'ＣＩＲＣＵＬＡＴＯＲ', 'ケ－ブル一覧表', {'サブタイトル': 'ケーブル一覧表'}),             # 一覧表のタイトルは自由。サブタイトルだけ決まっている
+    (['線番設定表'], '線番設定表', '', {}),
+    (['線番設定表'], '線番設定', '', {'タイトル': '線番設定表'}),
+    (['その他'], 'ケ－ブル製作図', '', {}),                                                                  # 種類が決まらない図面は見ない
+])
+def test_index_misspellings_are_texts_that_differ_in_code_but_look_like_the_expected_wording(kinds, title, subtitle, expect):
+    """守るもの（ユーザー指示 2026-12-06）: 図面一覧のタイトル・サブタイトルで、図面の種類ごとに決まった文言と文字コードが一致しないもの（`DAGRAM`・長音が全角ハイフン）は誤記。
+    全角・半角の違いは除く（NFKC）。似ていない別の文言（`SYSTEM INTERLOCK`）は誤記にしない。"""
+    assert out.index_misspellings(kinds, title, subtitle) == expect
+
+
+def test_index_sheet_marks_misspelled_title_and_subtitle_in_red_and_says_so_in_the_remark():
+    """守るもの（ユーザー指示 2026-12-06）: 誤記のあるタイトル・サブタイトルのセルは赤字（背景なし）にし、備考に `タイトルの誤記（実際 → 正しい文言）` と書く
+    （照合に使っていない・文字が無いなどの備考と並べる）。プレビューと Excel は同じ色（`sheet_colors()`）。誤記の無い行は変えない。"""
+    result = make_result()
+    result['extracts']['405'][0]['title'] = 'ELECTRICAL SCHEMATIC DAGRAM'
+    for e in result['extracts']['393']:
+        if e['drawing_number'] == LIST_NAME:
+            e['subtitle'] = 'ケ－ブル一覧表'
+    index = dict(preview_sheets(result))[out.INDEX_SHEET]
+    sch = index[index['図番'] == SCH_NAME].iloc[0]
+    lst = index[index['図番'] == LIST_NAME].iloc[0]
+    assert sch['備考'] == 'タイトルの誤記（ELECTRICAL SCHEMATIC DAGRAM → ELECTRICAL SCHEMATIC DIAGRAM）'
+    assert lst['備考'] == 'サブタイトルの誤記（ケ－ブル一覧表 → ケーブル一覧表）'
+    assert (index['備考'] != '').sum() == 3                                            # 誤記の2行と、照合に使っていない図面1行
+    colors = out.sheet_colors(out.INDEX_SHEET, index)
+    assert colors == {(list(index['図番']).index(SCH_NAME), 'タイトル'): out.RED_TEXT, (list(index['図番']).index(LIST_NAME), 'サブタイトル'): out.RED_TEXT}
+    ws = openpyxl.load_workbook(io.BytesIO(build_workbook(result)))[out.INDEX_SHEET]
+    for (i, column), (background, font) in colors.items():
+        cell = ws.cell(row=i + 2, column=list(index.columns).index(column) + 1)
+        assert background is None and not cell.fill.fill_type and cell.font.color.rgb[-6:] == font[1:]
+    from view.preview_layout import style_frame
+    html = style_frame(index, colors).to_html()                                       # プレビューも赤字（背景なし）
+    assert 'color: #FF0000' in html and 'background-color' not in html and html.count('_col2') + html.count('_col3') >= 2
+
+
+def test_index_cable_count_per_kind_unique_w_no_fab_tables_other_and_several_kinds():
+    """守るもの（ユーザー指示 2026-12-06）: 線番設定表・ケーブル一覧表のケーブル数は W No. 欄のユニークなケーブル番号の数（同じ番号の複数行は1つ。`CABLE_BODY` に合わない `X03110` は数えない）。
+    製作図は表の数。種類なしは `その他`（抽出結果のユニークな番号の数）。複数の種類を持つ図面は、種類ごとに改行で並べる。"""
+    ext = extract('EE0001-001-01A', ['M10001', 'M10002', 'M10003'])
+    rows = [{'ケーブル番号': c} for c in ('M10001', 'M10001', 'M10002', 'X03110')]
+    assert out._index_cable_counts({'kinds': ['ケーブル一覧表'], 'list_rows': rows, 'wire_rows': []}, ext) == ('ケーブル一覧表', 2)
+    assert out._index_cable_counts({'kinds': ['線番設定表'], 'list_rows': [], 'wire_rows': rows}, ext) == ('線番設定表', 2)
+    assert out._index_cable_counts({'kinds': ['ケーブル製作図'], 'fab_tables': 3, 'list_rows': [], 'wire_rows': []}, ext) == ('ケーブル製作図', 3)
+    assert out._index_cable_counts({'kinds': ['展開接続図'], 'list_rows': [], 'wire_rows': []}, ext) == ('展開接続図', 3)
+    assert out._index_cable_counts({'kinds': [], 'list_rows': [], 'wire_rows': []}, ext) == ('その他', 3)
+    both = {'kinds': ['ケーブル一覧表', '線番設定表'], 'list_rows': rows, 'wire_rows': rows[:1]}
+    assert out._index_cable_counts(both, ext) == ('ケーブル一覧表\n線番設定表', '2\n1')
+
+
 def test_cable_drawings_status_is_decided_by_which_kinds_of_drawings_exist():
     """守るもの: 行の区分。4つすべて＝all／展開接続図だけ＝405only／展開接続図とほかのどれか＝with405／展開接続図が無くほかのどれか＝no405。"""
     rows = out.cable_drawing_rows(make_result())
@@ -238,22 +334,22 @@ def test_cable_drawings_status_is_decided_by_which_kinds_of_drawings_exist():
 
 def test_cable_drawings_cells_are_colored_by_row_status_in_the_workbook():
     """守るもの: Excel のケーブル記載図面のセル色。緑＝すべて揃う／ピンク＝展開接続図だけ／黄＝揃っていない（展開接続図とほかの図面のどれか〈2026-12-06 に青から黄へ。
-    実データの68行は線番設定表だけが無い〉・展開接続図が無くほかの図面）。色が付くのは存在するセルとケーブル番号。備考は色なし。
+    実データの68行は線番設定表だけが無い〉・展開接続図が無くほかの図面）。**色が付くのはケーブル番号のセルだけ**（ユーザー決定 2026-12-06。図番の4列は色なし）。備考は色なし。
     不備の欄は載せた記号のうち最も重いものの色（△ 黄・× ピンク。照合明細と同じ）で、空は色なし。"""
     result = make_result()
     ws = openpyxl.load_workbook(io.BytesIO(build_workbook(result)))[out.CABLE_DRAWINGS_SHEET]
     fills = lambda r: [c.fill.fgColor.rgb[-6:] if c.fill.fill_type else None for c in ws[r]]   # noqa: E731
     # 列: ケーブル番号・備考・展開接続図・一覧表・線番設定表・製作図・不備4（展開接続図・一覧表・線番設定表・製作図）
-    assert fills(2) == ['EAF7EC', None, 'EAF7EC', 'EAF7EC', 'EAF7EC', 'EAF7EC', None, 'FFF6D5', None, 'FEF1F5']
-    assert fills(3) == ['FEF1F5', None, 'FEF1F5', None, None, None, None, None, None, None]
-    assert fills(4) == ['FFF6D5', None, None, None, 'FFF6D5', None, None, None, None, None]
+    assert fills(2) == ['EAF7EC', None, None, None, None, None, None, 'FFF6D5', None, 'FEF1F5']             # 図番の列は色なし（ケーブル番号のセルだけ区分の色）
+    assert fills(3) == ['FEF1F5', None, None, None, None, None, None, None, None, None]
+    assert fills(4) == ['FFF6D5', None, None, None, None, None, None, None, None, None]
     assert ws['H2'].alignment.wrap_text and ws.freeze_panes == 'B2'
-    # 黄: 展開接続図と、存在しているほかの図面（線番設定表だけ。揃っていない）
+    # 黄: 展開接続図と、存在しているほかの図面（線番設定表だけ。揃っていない）。色はケーブル番号のセルだけ
     result['extracts']['393'][3]['cables'] = []
     by_name(result['drawings'], LIST_NAME)['list_rows'] = []
     ws = openpyxl.load_workbook(io.BytesIO(build_workbook(result)))[out.CABLE_DRAWINGS_SHEET]
     assert [r['status'] for r in out.cable_drawing_rows(result)][0] == 'with405'
-    assert [c.fill.fgColor.rgb[-6:] if c.fill.fill_type else None for c in ws[2]][:6] == ['FFF6D5', None, 'FFF6D5', None, 'FFF6D5', None]
+    assert [c.fill.fgColor.rgb[-6:] if c.fill.fill_type else None for c in ws[2]][:6] == ['FFF6D5', None, None, None, None, None]
 
 
 def test_defect_columns_hold_only_comparisons_that_are_not_ok_and_split_by_item():

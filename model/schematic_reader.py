@@ -816,12 +816,51 @@ def text_in(g, box, pad=0.0):
     return [t for t in g.txts if x0 - pad <= t.cx <= x1 + pad and y0 - pad <= t.cy <= y1 + pad]
 
 
+def _belongs_to_stacked_frame(t, r, frames, horiz):
+    """文字 t（枠 r のコネクタ名の候補）が、r のすぐ上（縦の芯線なら左）に積まれた別の枠の中の高さ（縦なら横位置）にあるか。あれば、その枠の名前。"""
+    x0, y0, x1, y1 = r
+    for o in frames:
+        if o == r:
+            continue
+        if horiz:
+            if o[1] >= y1 - 0.5 and o[1] - y1 < 2 and o[0] < x1 and o[2] > x0 and o[1] <= t.cy <= o[3]:
+                return True
+        elif o[2] <= x0 + 0.5 and x0 - o[2] < 2 and o[1] < y1 and o[3] > y0 and o[0] <= t.cx <= o[2]:
+            return True
+    return False
+
+
+def _opposite_side_label(g, r, E, horiz):
+    """芯線と反対側の、枠と同じ高さ（縦の芯線なら同じ横位置）にある最も近い文字。枠の中の文字は除く。無ければ None。"""
+    x0, y0, x1, y1 = r
+    best = None
+    for t in g.txts:
+        if x0 <= t.cx <= x1 and y0 <= t.cy <= y1:
+            continue
+        if horiz:
+            if not y0 <= t.cy <= y1:
+                continue
+            gap = (x0 - t.x1) if abs(E[0] - x1) < abs(E[0] - x0) else (t.x0 - x1)
+        else:
+            if not x0 <= t.cx <= x1:
+                continue
+            gap = (y0 - t.y1) if abs(E[1] - y1) < abs(E[1] - y0) else (t.y0 - y1)
+        if -0.5 <= gap < 4 and (best is None or gap < best[0]):
+            best = (gap, t)
+    return best[1] if best else None
+
+
 def terminal_at(g, rects, E, wire_dir, narrow=()):
     """芯線の端点 E のコネクタ枠（E が枠の辺から 1.5 以内）、ピン番号、コネクタ名。
 
     narrow は `narrow_rects()` の細長い枠。**芯線に直交する向きの枠だけ**を候補に加える（横の芯線なら縦長の枠）。
-    芯線に沿う細長い枠は、芯線の途中に置いた配線名の枠（`CM12` など）で、端末ではない。"""
+    芯線に沿う細長い枠は、芯線の途中に置いた配線名の枠（`CM12` など）で、端末ではない。
+
+    コネクタ名は、枠のすぐ上（縦の芯線なら左）の文字。ただし ①その文字が、すぐ上（縦なら左）に積まれた**別の枠**と同じ高さ（縦なら同じ横位置）にあれば、
+    その枠の名前なので採らない（EE6892-610-01B の CN2 の上の `HV INPUT`）。②名前が無いときは、芯線と反対側にある、枠と同じ高さ（縦なら同じ横位置）の文字を名前にする
+    （CN2 は枠の左、CN15 は枠の下に書かれている）。②は①で外したときと、枠の上に文字が無いときだけ（常に優先すると、ピンの信号名や色ラベルを名前にしてしまう）。"""
     horiz_wire = abs(wire_dir[0]) > abs(wire_dir[1])
+    all_rects = list(rects) + list(narrow)
     rects = list(rects) + [r for r in narrow if ((r[3] - r[1]) > (r[2] - r[0])) == horiz_wire]
     best = None
     for r in rects:
@@ -863,7 +902,12 @@ def terminal_at(g, rects, E, wire_dir, narrow=()):
         # 枠からの距離が同じなら、枠の中心に近い文字（`INPUT` の枠の上に `INPUT` と `CP(25A)` が並ぶ図面）
         centre = (lambda t: abs(t.cx - (x0 + x1) / 2)) if horiz else (lambda t: abs(t.cy - (y0 + y1) / 2))
         nt = min(cands, key=lambda c: (round(c[0], 1), centre(c[1])))[1]
-        name, name_pt, name_t = nt.s, (nt.cx, nt.cy), nt
+        if not _belongs_to_stacked_frame(nt, r, all_rects, horiz):
+            name, name_pt, name_t = nt.s, (nt.cx, nt.cy), nt
+    if name is None:
+        nt = _opposite_side_label(g, r, E, horiz)
+        if nt is not None:
+            name, name_pt, name_t = nt.s, (nt.cx, nt.cy), nt
     return {'rect': r, 'pin': pin, 'connector': name, 'kind': 'box', 'name_pt': name_pt, 'pin_t': pin_t, 'name_t': name_t}
 
 

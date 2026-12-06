@@ -14,6 +14,7 @@ from model.cable_extractor import dedupe_by_name, is_dwg_filename, is_target_fil
 from model.consistency import KIND_FAB, KIND_LIST, KIND_SCHEMATIC, KIND_WIRE, SET_393, SET_405, run_check
 from model.consistency_output import EXCEL_FILENAME as CHECK_FILENAME
 from model.consistency_output import build_workbook as build_check_workbook
+from model.consistency_output import CABLE_DRAWINGS_COLOR_NOTE, CABLE_DRAWINGS_SHEET
 from model.consistency_output import sheet_colors as check_sheet_colors
 from model.consistency_output import sheet_plan as check_sheet_plan
 from view import cable_viewer
@@ -170,6 +171,8 @@ def _render_check_preview(result, include_details):
 
     with st.expander("分析結果プレビュー", expanded=st.session_state.get(open_key, False)):
         sheet = st.selectbox("シートを選択", names, key=key, on_change=mark_expanded, width=sheet_select_width(names))
+        if sheet == CABLE_DRAWINGS_SHEET:
+            st.caption('  \n'.join(CABLE_DRAWINGS_COLOR_NOTE))                # 色の意味（Excel の色と同じ）。2つの説明は別の行にし、段落の隙間は空けない（1つの caption の中の改行）
         frame, cable_rows = sheets[sheet]
         widths, table_width = column_widths(frame)
         column_config = {col: st.column_config.Column(width=px) for col, px in widths.items()}

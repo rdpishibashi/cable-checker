@@ -43,5 +43,5 @@ def style_frame(frame, colors):
         return frame
     css = pd.DataFrame('', index=frame.index, columns=frame.columns)
     for (row, column), (background, font) in colors.items():
-        css.iat[row, css.columns.get_loc(column)] = f'background-color: {background}; color: {font}'
+        css.iat[row, css.columns.get_loc(column)] = (f'background-color: {background}; ' if background else '') + f'color: {font}'
     return frame.style.apply(lambda _: css, axis=None)

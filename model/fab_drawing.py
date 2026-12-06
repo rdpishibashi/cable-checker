@@ -357,6 +357,27 @@ def _side_of(t, tables):
     return '左' if (t['x0'] + t['x1']) / 2 < mid else '右'
 
 
+def count_table_groups(res):
+    """製作図の「表」の数（図面一覧のケーブル数）。左右の線番／PIN の表が線で結ばれた組を1つと数える（ユーザー定義 2026-12-06）。
+
+    `res` は `parse()` の結果。接続（`conns`）でつながった表を1組にまとめ、接続の端を1つでも持つ組だけを数える（線で結ばれていない表は数えない）。
+    1つの表の中の端子どうしだけが線でつながれた図面（PIN No. の表が1つ。EE3298-574-01A のジャンパ）も1組。大部分の図面は1。"""
+    parent = list(range(len(res['tables'])))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+    used = set()
+    for c in res['conns']:
+        tables = sorted({e[0] for e in c['ends']})
+        used.update(tables)
+        for t in tables[1:]:
+            parent[find(t)] = find(tables[0])
+    return len({find(i) for i in used})
+
+
 def connection_rows(res):
     """接続を明細の行（dict）にする。`端N_…` は2つの端まで。3つ目以降は `ほかの端` にまとめる。"""
     tables = res['tables']

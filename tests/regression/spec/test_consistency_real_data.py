@@ -29,7 +29,7 @@ import pytest
 
 from model import consistency
 from model.consistency import ITEM_COLUMNS, SYMBOLS, analyze_drawing, pattern_resolutions, run_check
-from model.consistency_output import build_workbook, preview_sheets
+from model.consistency_output import build_workbook, preview_sheets, sheet_colors
 from model.legend import legend_rows
 
 LEGEND_ROWS = len(legend_rows())   # 記号の説明は結果に依らない固定の表（行数は内容に追従）
@@ -50,24 +50,27 @@ DATA_405_DIR = os.path.join(PROJECT, 'sample-dxf', 'dataset', 'ME25-7103-0_Cu_R1
 # M39021・M39022・M39052・M65250 の端末・PIN が ？ から ○ または × に変わった（ユーザー決定。新たな × も承知）。
 # さらに同日、目視確認の指摘で ①端子の円の縁で芯線のたどりを止める（M65217〜M65219 の OUTPUT が読めて ○）②近傍に自分のユニット名があれば △（M39011 の BH34 ほか）
 # ③ユニット名の括弧の語が食い違えば ×（M65214）④近くに同じ文字は △（15 → 11 セル）。変わる15行はコメントではなくテストの docstring に書いた。
+# さらに同日、①コネクタ名の読み取り（積まれた枠の名前を採らない・名前が無ければ反対側の同じ高さの文字。EE6892-610-01B の8ケーブル）②近くの文字（接続先＋Module No. の前方一致 ？→△・
+# ユニット × → △）③一部だけ当たった製作図パターン（M65219）④製作図に同じ機器符号があれば展開接続図の × を △ に変えた（ユーザー決定。記号が変わったのは 34 セル。
+# 変わったセルの一覧は docs/VERSION_HISTORY.md）。
 EXPECTED_DISTRIBUTION = {
     '図面の対応｜一覧表': (134, 0, 94, 0, 0),
     '図面の対応｜製作図': (133, 0, 1, 0, 94),
     '図面の対応｜線番設定表': (38, 7, 2, 0, 181),
     '図面の対応｜展開接続図': (119, 0, 15, 0, 94),
-    '端末1｜ユニット': (49, 40, 17, 11, 111),
-    '端末1｜モジュール': (9, 0, 0, 6, 213),
-    '端末1｜機器符号': (106, 3, 14, 6, 99),
-    '端末1｜部品種別': (33, 0, 100, 0, 95),
-    '端末2｜ユニット': (52, 26, 15, 11, 124),
-    '端末2｜モジュール': (7, 0, 0, 6, 215),
-    '端末2｜機器符号': (85, 5, 12, 11, 115),
-    '端末2｜部品種別': (36, 0, 85, 0, 107),
+    '端末1｜ユニット': (49, 47, 16, 5, 111),
+    '端末1｜モジュール': (10, 3, 0, 2, 213),
+    '端末1｜機器符号': (109, 5, 9, 6, 99),
+    '端末1｜部品種別': (33, 0, 101, 0, 94),
+    '端末2｜ユニット': (53, 28, 16, 7, 124),
+    '端末2｜モジュール': (8, 2, 0, 4, 214),
+    '端末2｜機器符号': (88, 5, 9, 11, 115),
+    '端末2｜部品種別': (37, 0, 85, 0, 106),
     'ケーブル｜種類': (35, 0, 94, 0, 99),
     'ケーブル｜サイズ': (69, 0, 1, 0, 158),
     'ケーブル｜芯数': (48, 9, 45, 0, 126),
-    '芯線｜線番': (50, 0, 6, 0, 172),
-    '芯線｜PIN': (61, 1, 22, 0, 144),
+    '芯線｜線番': (51, 0, 6, 0, 171),
+    '芯線｜PIN': (61, 1, 23, 0, 143),
     '芯線｜色': (1, 0, 2, 0, 225),
 }
 
@@ -200,8 +203,8 @@ def test_check_distribution_per_item(result):
     assert len(rows) == 228 and sum(bool(r['一覧表の図番']) for r in rows) == 134
     counts = {c: tuple(sum(r['cells'][c] == s for r in rows) for s in SYMBOLS) for c in ITEM_COLUMNS}
     assert counts == EXPECTED_DISTRIBUTION
-    assert sum(r['不整合数'] > 0 for r in rows) == 228 and sum(r['要確認数'] > 0 for r in rows) == 23
-    assert len(result['details']) == 4372 and len(result['wires']) == 743
+    assert sum(r['不整合数'] > 0 for r in rows) == 228 and sum(r['要確認数'] > 0 for r in rows) == 19
+    assert len(result['details']) == 4372 and len(result['wires']) == 746
     assert result['unused'] == ['EE5207-405A', 'EE5283-300-30D', 'EE5283-393-01B', 'EE6886-699-01A', 'EE6888-660-01A',
                                 'EE6892-405-17A', 'EE6892-514-01B']
 
@@ -287,8 +290,34 @@ def test_excel_matches_preview_and_has_all_rows(result):
     assert list(sheets) == ['図面一覧', '図面の関係', 'ケーブル記載図面', '照合明細', '図番パターン照合', '展開接続図', 'ケーブル一覧表', '線番設定表',
                             '製作図の接続表', 'Summary', '記号の説明']
     index = sheets['図面一覧']
-    assert index.groupby('セット').size().to_dict() == {'展開接続図（405）': 23, 'ケーブル図（393）': 106}
-    assert (index['備考'] == '照合に使っていない').sum() == 7 and index[index['備考'] != '照合に使っていない']['備考'].eq('').all()
+    # 「セット」欄は無く、図面の種類が先頭（ユーザー指示 2026-12-06）。ケーブル数は種類ごと: 製作図は表の数（以前は 0）、一覧表・線番設定表は W No. 欄のユニークな番号の数
+    assert 'セット' not in index.columns and list(index.columns)[0] == '図面の種類'
+    # 種類が付かなかった図面は、タイトルから決める（ユーザー指摘 2026-12-06）: 照合に使っていない展開接続図 4 件（EE6892-405-17A は `DAGRAM` の誤記）、表が見つからない製作図 3 件
+    # （EE3298-574-02A はタイトルが `ケ－ブル製作図`）。`DIAGRAM LIST` の EE5207-405A と、ラベル仕様書などは「その他」のまま
+    assert index.groupby('図面の種類').size().to_dict() == {'展開接続図': 22, 'ケーブル製作図': 75, '線番設定表': 17, 'ケーブル一覧表': 12, 'その他': 3}
+    kind = lambda name: index[index['図番'] == name].iloc[0]['図面の種類']   # noqa: E731
+    assert [kind(n) for n in ('EE6886-699-01A', 'EE6888-660-01A', 'EE6892-405-17A', 'EE6892-514-01B', 'EE3298-568-01A', 'EE3298-574-02A', 'EE3298-574-65A')] == (
+        ['展開接続図'] * 4 + ['ケーブル製作図'] * 3)
+    assert [kind(n) for n in ('EE5207-405A', 'EE5283-300-30D', 'EE5283-393-01B')] == ['その他'] * 3
+    kinds = [k.split('\n')[0] for k in index['図面の種類']]                                    # 種類の順（展開接続図 → 一覧表 → 線番設定表 → 製作図 → その他）で、種類の中は図番の ABC 順
+    order = ['展開接続図', 'ケーブル一覧表', '線番設定表', 'ケーブル製作図', 'その他']
+    assert [order.index(k) for k in kinds] == sorted(order.index(k) for k in kinds)
+    for k in order:
+        names = [n for kk, n in zip(kinds, index['図番']) if kk == k]
+        assert names == sorted(names), k
+    count = lambda name: index[index['図番'] == name].iloc[0]['ケーブル数']   # noqa: E731
+    # 製作図のケーブル数は、線で結ばれた左右の表の組の数（大部分は1。表が1つ・ジャンパだけの 574-01A は1、線も無い 574-30A は0）
+    assert [count(n) for n in ('EE3298-594-96B', 'EE3298-574-01A', 'EE3298-574-30A', 'EE3298-534-07D', 'EE3298-545-28A', 'EE3298-579-48H')] == [2, 1, 0, 1, 1, 2]
+    fab = index[index['図面の種類'] == 'ケーブル製作図']['ケーブル数']
+    assert fab.value_counts().to_dict() == {1: 68, 2: 3, 0: 4}                                  # 0 は表が見つからない製作図（タイトルから種類を決めた3件を含む）
+    assert [count(n) for n in ('EE3805-638-01D', 'EE6892-365-61C', 'EE6892-610-01B')] == [82, 17, 17]                   # W No. 欄の番号の数・展開接続図の番号の数（以前と同じ）
+    # 備考: 照合に使っていない 7 件。タイトル・サブタイトルの誤記 43 件（ユーザー指示 2026-12-06）= 製作図のタイトル `ケ－ブル製作図`（長音が全角ハイフン）38・
+    # 一覧表のサブタイトル `ケ－ブル一覧表` 4・展開接続図のタイトル `DAGRAM`（EE6892-405-17A。照合に使っていないのと両方）1。誤記のセルは赤字
+    remark = index['備考']
+    assert remark.str.contains('照合に使っていない').sum() == 7 and remark.str.contains('誤記').sum() == 43
+    assert remark.str.startswith('タイトルの誤記（ケ－ブル製作図 → ケーブル製作図）').sum() == 38 and remark.str.startswith('サブタイトルの誤記（ケ－ブル一覧表 → ケーブル一覧表）').sum() == 4
+    assert index[index['図番'] == 'EE6892-405-17A'].iloc[0]['備考'] == '照合に使っていない\nタイトルの誤記（ELECTRICAL SCHEMATIC DAGRAM → ELECTRICAL SCHEMATIC DIAGRAM）'
+    assert (remark == '').sum() == 129 - 7 - 43 + 1 and len(sheet_colors('図面一覧', index)) == 43
     wb = build_workbook(result)
     book = pd.read_excel(io.BytesIO(wb), sheet_name=None, keep_default_na=False)
     assert list(book) == list(sheets)
@@ -298,7 +327,7 @@ def test_excel_matches_preview_and_has_all_rows(result):
     basic = dict(preview_sheets(result, include_details=False))
     assert list(basic) == ['図面一覧', '図面の関係', 'ケーブル記載図面'] and all(basic[n].equals(sheets[n]) for n in basic)
     assert list(pd.read_excel(io.BytesIO(build_workbook(result, include_details=False)), sheet_name=None)) == list(basic)
-    assert len(result['rows']) == 228 and len(result['wires']) == 743           # 芯線照合は結果のデータとして残る
+    assert len(result['rows']) == 228 and len(result['wires']) == 746           # 芯線照合は結果のデータとして残る
 
 
 def _dxf_bytes(name):
@@ -562,7 +591,7 @@ def test_end_names_matching_list_codes_are_green_even_when_the_cell_is_ng_m06021
     （`CNCM11DN` ではなく `CN11DN`。一覧表の書き間違い）、端末1 は `CNCM` / `1.25-M4`（圧着端子の型番）。どちらのセルも × のまま（判定は変えない）だが、
     viewer では一覧表の機器符号と合う名前（`CNCM`・`CNCM11UP`・`CNCM12`）は ○、合わない `CNCM11DN` だけが ×。"""
     row = row_of(result, 'M06021')
-    assert (row['cells']['端末1｜機器符号'], row['cells']['端末2｜機器符号']) == ('×', '×')
+    assert (row['cells']['端末1｜機器符号'], row['cells']['端末2｜機器符号']) == ('△', '×')     # 端末1: 製作図 EE3298-545-28A に `CNCM` があるので、展開接続図の × は △（2026-12-06 ユーザー決定）
     marks = {(m['text'], m['symbol']) for m in row['marks'] if m['drawing'] == 'EE6888-650-01C' and m['item'].endswith('機器符号')}
     assert marks == {('CNCM', '○'), ('CNCM11UP', '○'), ('CNCM12', '○'), ('CNCM11DN', '×')}
 
@@ -631,11 +660,11 @@ def test_cable_drawings_sheet_shows_remarks_defects_and_the_yellow_status_m06004
     """守るもの（ユーザー依頼 2026-12-06）: ケーブル記載図面の備考・4つの不備の欄。不備は照合明細の比較のうち × ・？・△ だけを `項目: 図面の種別 記号 根拠` で載せ、
     ○ の比較（`端末2 ユニット` の線番設定表 ○ など）は載せない。M06004: 線番設定表不備は `W No. 列で特定（EE3805-638-01D）`（△）、ケーブル一覧表不備は ×。
     M65206: ケーブル製作図不備 `芯線 色: 展開接続図 × 合わない: (WH)`。一覧表の行が2つの M39012 は各行の頭に `EE6892-339-51C 行23 `・`行24 `。
-    不備のあるケーブルは 120、不備の欄 169（2026-12-06 の細長い枠の上限 400 で 172 → 169）、最大 1819 文字（Excel の1セルの上限 32767 に収まる）。区分の色: 展開接続図はあるが揃っていない68行は黄（青から変更）。"""
+    不備のあるケーブルは 120、不備の欄 170（2026-12-06 の細長い枠の上限 400 で 172 → 169、一部だけ当たった製作図で M65219 の製作図不備が増えて 170）、最大 1819 文字（Excel の1セルの上限 32767 に収まる）。区分の色: 展開接続図はあるが揃っていない68行は黄（青から変更）。"""
     from model import consistency_output as out
     rows = {r['cable']: r for r in out.cable_drawing_rows(result)}
     defects = out.cable_defects(result)
-    assert len(defects) == 120 and sum(len(v) for v in defects.values()) == 169
+    assert len(defects) == 120 and sum(len(v) for v in defects.values()) == 170
     assert max(len(t) for v in defects.values() for t, _ in v.values()) < 32767
     m6004 = rows['M06004']['defects']
     assert m6004['線番設定表不備'] == ('線番設定表 図面の特定: 線番設定表 △ W No. 列で特定（EE3805-638-01D）', '△')
@@ -703,8 +732,9 @@ def test_tall_connector_frames_of_386_are_terminals_m39022(result):
 def test_unreadable_terminal_shows_the_same_text_near_the_cable_symbol_as_a_weak_match(result):
     """守るもの（ユーザー決定 2026-12-06）: 一覧表の接続先（ユニット）・Module No.・コネクタ名称が「？ 読めない」のとき、展開接続図のそのケーブルの**すべての出現**のケーブル記号の中心から
     半径 100 以内に同じ文字（完全一致・GND を含む値は除く）があれば、そのセルを △（一致だが根拠が弱い）にして根拠に `近くに同じ文字（…、距離 n）` を書き、viewer はその文字を黄にする。
-    実データで 11 セル（M39012 の `CNTHG`〈`#1780` の横〉、M39007 の `CATHODE COVER`・`MAGNET ROTOR`、M65239 の `OUTPUT`・`RF IN`、M65254 の `OUTPUT`、M65215 の `CN7`、M65212 の `CN15`、M06019 の `CN1`、
-    M06006B の `W No.M06006`）。M65214・M65217・M65218・M65219 の OUTPUT は端子として読めるので出ない（以前は ？ で15セルに含まれていた）。"""
+    実データで 11 セル（M39012 の `CNTHG`〈`#1780` の横〉、M39007 の `CATHODE COVER`・`MAGNET ROTOR`、M65239 の `OUTPUT`・`RF IN`、M65254 の `OUTPUT`、M06019 の `CN1`、M06006B の `W No.M06006`、
+    ユニットが × の M39052 の `CATHODE COVER`・M65213 の `DC PS1 R1(MASTER)`〈ユニットとモジュール〉）。M65215 の `CN7`・M65212 の `CN15` は、コネクタ名が読めるようになって ○ になった（2026-12-06）。
+    M65214・M65217・M65218・M65219 の OUTPUT は端子として読めるので出ない（以前は ？ で15セルに含まれていた）。"""
     hits = [d for d in result['details'] if any(c[2].startswith('近くに同じ文字') for c in d['comparisons'])]
     assert len(hits) == 11 and {d['判定'] for d in hits} == {'△'}
     assert not any(d['ケーブル番号'] in ('M65214', 'M65217', 'M65218', 'M65219') for d in hits)
@@ -717,6 +747,54 @@ def test_unreadable_terminal_shows_the_same_text_near_the_cable_symbol_as_a_weak
     assert any(m['text'] == 'CNTHG' and m['symbol'] == '△' for m in sec['marks'])
     assert any(m['anchor'] == (719.173, 183.5) and m['symbol'] == '○' for m in sec['marks'])           # `#1780` のラベル（照合に使わない出現）も ○
     assert not any(s['item'].endswith('近くの同じ文字') for s in row['shapes'])                      # 図形の枠は足さない（文字の色だけ）
+
+
+def test_connector_name_beside_a_stacked_frame_is_read_so_m65212_and_m65216_match_m65215_m65216(result):
+    """守るもの（ユーザー報告 2026-12-06。EE6892-610-01B の M65212）: コネクタ名が枠の左・下に書かれ、上に別の枠が積まれた図（CN2・CN3・CN7・CN15）で、
+    コネクタ名を積まれた枠の名前（`HV INPUT`）にしないで、芯線と反対側の同じ高さの文字から読む。M65212 は端末の機器符号・モジュールがすべて ○、ユニットは `DC PS1 (MASTER)` が ○（領域）、
+    `ALS1` が △（近傍）。viewer は `HV INPUT` を強調しない。M65215・M65216 は端末1 の機器符号が ○。端末2 の `DC PS1 (SLAVE)` は × になる
+    （展開接続図に SLAVE の領域が検出されない。名前の文字は端から 86 で近傍の 50 を超える）。承知済みの副作用。"""
+    row = row_of(result, 'M65212', 'EE6892-365-61C', 5)
+    assert [row['cells'][f'端末{i}｜{n}'] for i in (1, 2) for n in ('ユニット', 'モジュール', '機器符号')] == ['△', '○', '○', '○', '○', '○']
+    assert '近傍（ALS1 R1' in basis(result, row, '端末1｜ユニット')
+    sch = {(m['text'].replace('\n', ' '), m['symbol']) for m in row['marks'] if m['drawing'] == 'EE6892-610-01B'}
+    assert ('CN2', '○') in sch and ('CN15', '○') in sch and not any(t == 'HV INPUT' for t, _ in sch)
+    for cable, line in (('M65215', 8), ('M65216', 9)):
+        row = row_of(result, cable, 'EE6892-365-61C', line)
+        assert (row['cells']['端末1｜機器符号'], row['cells']['端末2｜機器符号'], row['cells']['端末1｜ユニット'], row['cells']['端末2｜ユニット']) == ('○', '○', '△', '×'), cable
+
+
+def test_partly_matched_fab_pattern_uses_the_matched_drawing_and_colors_each_value_m65219(result):
+    """守るもの（ユーザー決定 2026-12-06。EE6892-365-61C の M65219: 製作図パターン `EE****-525-10 | EE6882-525-01`。M65218 と違い EE****-525-10 に削除線が無い）:
+    製作図のセルは × のまま（根拠は `EE****-525-10: 0件（照合には EE6882-525-01B を使う）`）。当たった EE6882-525-01B は部品種別・種類・線番・PIN の照合に使い、
+    viewer は一覧表の製作図パターンを値ごとに色分けする（EE****-525-10 は ×・EE6882-525-01 は ○）。"""
+    row = row_of(result, 'M65219', 'EE6892-365-61C', 12)
+    assert row['cells']['図面の対応｜製作図'] == '×' and 'EE****-525-10: 0件（照合には EE6882-525-01B を使う）' in basis(result, row, '図面の対応｜製作図')
+    assert row['focus']['fabs'] == ['EE6882-525-01B']
+    assert (row['cells']['端末2｜部品種別'], row['cells']['ケーブル｜種類'], row['cells']['芯線｜線番']) == ('○', '○', '○')
+    marks = {(m['text'], m['symbol']) for m in row['marks'] if m['item'] == '図面の対応｜製作図'}
+    assert marks == {('EE****-525-10', '×'), ('EE6882-525-01', '○')}
+
+
+def test_unit_prefix_and_ng_nearby_texts_and_fab_same_device_code_turn_cells_weak(result):
+    """守るもの（ユーザー決定 2026-12-06）: ①ユニット・モジュールが ？ で、近くに `接続先＋Module No.` に前方一致する文字があれば △（M65209・M65238・M65239 の `ALS1 R1`・`RF PS2 R1`・`MBX2 R1`）
+    ②ユニットが × でも、近くに括弧を除いて一致する文字があれば △（M65213 の端末2 は `DC PS1 R1(MASTER)` でモジュールも △、M39052 の端末1 の `CATHODE COVER`。
+    M39052 の端末2 は `各センサ` が × のまま）③製作図に同じ機器符号があれば、展開接続図の × を △ にする（M06006B・M06020A・M06021・M39007・M65240 の5セル）。
+    括弧の語が食い違う × は変えない（M65215・M65216 の SLAVE）。"""
+    for cable, lst, line, key in (('M65209', 'EE6892-365-61C', 4, '端末1'), ('M65238', 'EE6892-365-62G', 4, '端末1'), ('M65239', 'EE6892-365-62G', 5, '端末1'), ('M65239', 'EE6892-365-62G', 5, '端末2')):
+        row = row_of(result, cable, lst, line)
+        assert row['cells'][f'{key}｜ユニット'] == row['cells'][f'{key}｜モジュール'] == '△', cable
+        assert '近くに前方一致の文字' in basis(result, row, f'{key}｜ユニット'), cable
+    row = row_of(result, 'M65213', 'EE6892-365-61C', 6)
+    assert (row['cells']['端末2｜ユニット'], row['cells']['端末2｜モジュール']) == ('△', '△')
+    assert '近くに同じ文字（DC PS1 R1(MASTER)' in basis(result, row, '端末2｜ユニット').replace('\n', ' ')
+    row = row_of(result, 'M39052', 'EE6892-339-53A', 2)
+    assert (row['cells']['端末1｜ユニット'], row['cells']['端末2｜ユニット']) == ('△', '×')
+    for cable, lst, line, key in (('M06006B', 'EE6888-306-51D', 10, '端末2'), ('M06020A', 'EE6888-306-51D', 11, '端末1'), ('M06021', 'EE6888-306-51D', 9, '端末1'),
+                                 ('M39007', 'EE6892-339-51C', 7, '端末1'), ('M65240', 'EE6892-365-62G', 6, '端末2')):
+        row = row_of(result, cable, lst, line)
+        assert row['cells'][f'{key}｜機器符号'] == '△' and '製作図に同じ機器符号' in basis(result, row, f'{key}｜機器符号'), cable
+    assert row_of(result, 'M65215', 'EE6892-365-61C', 8)['cells']['端末2｜ユニット'] == '×'
 
 
 def test_oneself_unit_name_near_the_terminal_counts_m39011(result):

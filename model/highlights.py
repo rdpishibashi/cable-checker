@@ -7,7 +7,7 @@
 """
 import re
 
-from .cell_values import awg_sizes, code_matches_name, codes as _codes, is_color as _is_color, item_column, side as _side, size_key, squash as _squash, values as _values
+from .cell_values import awg_sizes, code_matches_name, codes as _codes, is_color as _is_color, item_column, nfkc_squash as _nfkc_squash, side as _side, size_key, squash as _squash, values as _values
 from .symbols import NA, OK, WEAK, worst as _worst
 
 
@@ -47,8 +47,15 @@ def row_marks(list_name, row, cells, ch, sel, pick, mat, fab_conns):
                 (('ケーブル', '芯数'), ['芯数'])]
     for i in (1, 2):
         list_map += [((f'端末{i}', n), [f'端末{i}_{n}']) for n in ('ユニット', 'モジュール', '機器符号', '部品種別')]
+    fab_symbols = ch.get('fab_symbols') or {}
     for (g, n), fields in list_map:
         for f in fields:
+            if f == '製作図パターン' and fab_symbols:
+                # 製作図パターンは値ごとに色分けする（当たったパターンは ○、外れたパターンは ×。セルの記号は外れたパターンがあれば ×）
+                cell_sym = sym_of(col(g, n))
+                out += [m for text, ref in refs.get(f) or []
+                        for m in _marks_of(list_name, [(text, ref)], fab_symbols.get(_nfkc_squash(text), cell_sym), f'{g}｜{n}')]
+                continue
             out += _marks_of(list_name, refs.get(f), sym_of(col(g, n)), f'{g}｜{n}')
     # --- 線番設定表（選んだ行）
     num_wire = _cmp(cells, col('芯線', '線番'), '線番設定表')

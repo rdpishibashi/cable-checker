@@ -120,23 +120,31 @@ def test_viewer_sections_for_a_cable_lists_related_drawings_with_marks_and_only_
 
 
 def test_viewer_sections_adds_the_referenced_drawings_closed_after_the_related_ones():
-    """守るもの: 図中の参照で一致した図面（自分自身を除く）は、閉じた枠として最後に足す。タイトルは `関連図面 パターン　図番`。ケーブルを選んでいれば強調は空（選んでいなければ None）。"""
+    """守るもの: 図中の参照で一致した図面（自分自身を除く）は、閉じた枠として最後に足す。タイトルは `参照図面（パターン） 図番`。ケーブルを選んでいれば強調は空（選んでいなければ None）。"""
     result = {'rows': [], 'drawings': [], 'details': []}
     a, b = FakeUpload('EE1-405-01A.dxf'), FakeUpload('EE1-405-02A.dxf')
     by_stem = {'EE1-405-01A': a, 'EE1-405-02A': b}
     refs = [{'pattern': '-405-02', 'texts': ['to X'], 'matches': ['EE1-405-02A', 'EE1-405-01A']}]
     sections = check.viewer_sections(result, a, by_stem, check.NO_CABLE, refs, schematic=True)
     assert [(s['title'], s['drawing'], s['default_open'], s['marks']) for s in sections] == [
-        (f'{check.ROLE_SCHEMATIC} EE1-405-01A', 'EE1-405-01A', True, None), ('関連図面 -405-02　EE1-405-02A', 'EE1-405-02A', False, None)]
+        (f'{check.ROLE_SCHEMATIC} EE1-405-01A', 'EE1-405-01A', True, None), ('参照図面（-405-02） EE1-405-02A', 'EE1-405-02A', False, None)]
 
 
-def test_related_drawing_lines_shows_pattern_texts_and_matches():
-    """守るもの: 関連図面の表示行は、パターン・図中の文字（先頭3つ）・一致した図面（無ければ「入力ファイルに含まれていない」）。参照が無ければ空。"""
+def test_related_drawing_lines_lists_each_text_in_the_drawing_with_whether_the_drawing_can_be_shown():
+    """守るもの: 参照図面の表示行は、図面中の参照の文字ごとに1行（パターンは文字に含まれるので別に出さない。文字は全部出す）で、
+    入力ファイルに一致する図面があれば「参照図面枠で表示できる」、無ければ「参照図面が入力ファイルに含まれていない」。
+    1つの文字が複数の参照を持つ（`(-405-01,02)`）ときだけ、パターンごとの状態を並べる。Markdown の記号は文字として出す。参照が無ければ空。"""
     assert check.related_drawing_lines([]) == []
-    lines = check.related_drawing_lines([{'pattern': '-405-08', 'texts': ['a', 'b', 'c', 'd'], 'matches': []},
-                                         {'pattern': '-405-02', 'texts': ['x'], 'matches': ['EE1', 'EE2']}])
-    assert lines[1] == '- `-405-08`（図中の文字: a ／ b ／ c）→ 入力ファイルに含まれていない'
-    assert lines[2] == '- `-405-02`（図中の文字: x）→ EE1、EE2' and lines[0].startswith('**関連図面**')
+    lines = check.related_drawing_lines([
+        {'pattern': '-405-08', 'texts': ['to POWER LINE (SYSTEM I/F BOX) (-405-08)', 'b', 'c', 'd'], 'matches': ['EE1-405-08A']},
+        {'pattern': '-405-07', 'texts': ['to POWER LINE (-405-07)'], 'matches': []},
+        {'pattern': '-405-01', 'texts': ['to X_1 (-405-01,02)'], 'matches': ['EE1']},
+        {'pattern': '-405-02', 'texts': ['to X_1 (-405-01,02)'], 'matches': []}])
+    assert lines[0] == '**参照図面**（図面中にある参照図面）'
+    assert lines[1] == '- to POWER LINE (SYSTEM I/F BOX) (-405-08)：参照図面枠で表示できる'
+    assert lines[2:5] == ['- b：参照図面枠で表示できる', '- c：参照図面枠で表示できる', '- d：参照図面枠で表示できる']
+    assert lines[5] == '- to POWER LINE (-405-07)：参照図面が入力ファイルに含まれていない'
+    assert lines[6] == '- to X\\_1 (-405-01,02)：-405-01 は参照図面枠で表示できる／-405-02 は参照図面が入力ファイルに含まれていない'
 
 
 def test_controller_does_not_load_streamlit():

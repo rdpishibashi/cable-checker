@@ -4,6 +4,7 @@
 画面が使う model の定数・関数（セット・Excel のファイル名・プレビューのシート・ケーブルの選択の既定値など）は、ここから読めるようにしてある。
 """
 import os
+import re
 
 from model import cable_focus
 from model.cable_compare import compare_extracts
@@ -18,7 +19,7 @@ ROLE_FAB, ROLE_SCHEMATIC = cable_focus.ROLE_FAB, cable_focus.ROLE_SCHEMATIC
 
 __all__ = ['CABLE_DRAWINGS_COLOR_NOTE', 'CABLE_DRAWINGS_SHEET', 'EXCEL_FILENAME', 'NO_CABLE', 'ROLE_FAB', 'ROLE_SCHEMATIC', 'SET_393', 'SET_405',
            'build_workbooks', 'cable_choices', 'drawing_options', 'drop_same_names', 'is_schematic_option', 'related_drawing_lines',
-           'related_drawings', 'run_check', 'section_title', 'select_files', 'sheet_colors', 'sheet_plan', 'signature', 'stem', 'summary_caption',
+           'reference_title', 'related_drawings', 'run_check', 'section_title', 'select_files', 'sheet_colors', 'sheet_plan', 'signature', 'stem', 'summary_caption',
            'viewer_sections']
 
 
@@ -118,14 +119,33 @@ def related_drawings(texts, uploaded_by_stem):
     return cable_focus.drawing_refs(texts, uploaded_by_stem)
 
 
+REF_SHOWN = '参照図面枠で表示できる'
+REF_MISSING = '参照図面が入力ファイルに含まれていない'
+_MARKDOWN_SPECIAL = re.compile(r'([\\`*_~$<>\[\]|])')
+
+
+def reference_title(pattern, drawing):
+    """参照図面の開閉枠の見出し（`参照図面（-405-08） 図番`）。viewer の左ウィンドウのタイトルにも同じものを使う。"""
+    return f"参照図面（{pattern}） {drawing}"
+
+
 def related_drawing_lines(refs):
-    """`related_drawings()` の表示用の行（Markdown の箇条書き）。参照が無ければ空のリスト。"""
+    """`related_drawings()` の表示用の行（Markdown の箇条書き）。参照が無ければ空のリスト。
+
+    見出しの次から、図面中にある参照の文字（`to POWER LINE (-405-08)` など。パターンはその文字に含まれるので別には出さない）を出現順に1行ずつ、
+    `文字：参照図面枠で表示できる`（入力ファイルに一致する図面がある）か `文字：参照図面が入力ファイルに含まれていない` を付けて並べる。
+    1つの文字が複数の参照を持つとき（`(-405-01,02)` など）は、その行に `パターン は …` を並べて区別する。"""
     if not refs:
         return []
-    lines = ["**関連図面**（図中の参照 `(-xxx-xx)`。入力ファイルに一致する図面があれば、下の開閉枠で表示できます）"]
+    by_text = {}
     for r in refs:
-        found = '、'.join(r['matches']) if r['matches'] else '入力ファイルに含まれていない'
-        lines.append(f"- `{r['pattern']}`（図中の文字: {' ／ '.join(r['texts'][:3])}）→ {found}")
+        for text in r['texts']:
+            by_text.setdefault(text, []).append((r['pattern'], REF_SHOWN if r['matches'] else REF_MISSING))
+    lines = ["**参照図面**（図面中にある参照図面）"]
+    for text, found in by_text.items():
+        status = found[0][1] if len(found) == 1 else '／'.join(f"{pattern} は{state}" for pattern, state in found)
+        shown = _MARKDOWN_SPECIAL.sub(lambda m: '\\' + m.group(1), text)         # Markdown の記号は文字として出す
+        lines.append(f"- {shown}：{status}")
     return lines
 
 
@@ -153,7 +173,7 @@ def viewer_sections(result, uploaded, uploaded_by_stem, cable, refs, schematic):
             if ref_name != name:
                 sections.append({**_section(f"ref{r['pattern']}", ref_name, uploaded_by_stem[ref_name], cable,
                                             marks=[] if cable != NO_CABLE else None),
-                                 'title': f"関連図面 {r['pattern']}　{ref_name}"})
+                                 'title': reference_title(r['pattern'], ref_name)})
     return sections
 
 

@@ -465,18 +465,19 @@ def schematic_with_reference_bytes(tmp_path, text='to POWER LINE (-405-08)'):
 
 
 def test_related_drawings_listed_from_references_and_opened_in_collapsible_windows(tmp_path, mounted):
-    """守るもの: 展開接続図の図中の参照 `(-xxx-xx)` を「関連図面」として一覧する。入力ファイル（405・393）に一致する図面は開閉枠（既定で閉じる）で
-    表示でき、無ければ「入力ファイルに含まれていない」（ユーザー指定 2026-12-06）。Excel の図番パターン照合は変えない。"""
+    """守るもの: 展開接続図の図中の参照 `(-xxx-xx)` を「参照図面」として、図面中の文字ごとに一覧する。入力ファイル（405・393）に一致する図面は開閉枠（既定で閉じる）で
+    表示でき（「参照図面枠で表示できる」）、無ければ「参照図面が入力ファイルに含まれていない」（ユーザー指定 2026-12-07）。Excel の図番パターン照合は変えない。"""
     other = dxf_bytes(tmp_path, ['EE6892-405-08A'])
     at = run_app([('EE6892-405-01A.dxf', schematic_with_reference_bytes(tmp_path, 'to POWER LINE (-405-08) XRLS1 (-405-09)')),
                   ('EE6892-405-08A.dxf', other)], filler_393(tmp_path))
     run_check_click(at)
     open_section(at)
     text = '\n'.join(values(at.markdown))
-    assert '`-405-08`' in text and '→ EE6892-405-08A' in text and '`-405-09`' in text and '→ 入力ファイルに含まれていない' in text
+    assert '**参照図面**（図面中にある参照図面）' in text and '`-405-08`' not in text
+    assert 'to POWER LINE (-405-08) XRLS1 (-405-09)：-405-08 は参照図面枠で表示できる／-405-09 は参照図面が入力ファイルに含まれていない' in text
     n = len(mounted)
     assert 'EE6892-405-08A' not in [m['data']['fname'][:-4] for m in mounted[n:]]
-    label = '関連図面 -405-08　EE6892-405-08A'
+    label = '参照図面（-405-08） EE6892-405-08A'
     assert label in expander_labels(at) and not any('-405-09　' in x for x in expander_labels(at))
     at.session_state['drawing_exp_check_ref-405-08_EE6892-405-08A_（選択しない）'] = True
     at.run()
@@ -484,8 +485,8 @@ def test_related_drawings_listed_from_references_and_opened_in_collapsible_windo
 
 
 def test_no_related_drawings_message_when_the_schematic_has_no_reference(tmp_path, mounted):
-    """守るもの: 図中の参照が無い展開接続図では「関連図面はありません」と出る。"""
+    """守るもの: 図中の参照が無い展開接続図では「参照図面はありません」と出る。"""
     at = run_app([('EE6892-405-01A.dxf', dxf_bytes(tmp_path, ['W No.M39001']))], filler_393(tmp_path))
     run_check_click(at)
     open_section(at)
-    assert any('関連図面（図中の参照' in c.value and 'ありません' in c.value for c in at.caption)
+    assert any('参照図面（図面中にある参照図面）' in c.value and 'ありません' in c.value for c in at.caption)

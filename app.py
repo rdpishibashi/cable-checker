@@ -149,7 +149,7 @@ def _related_drawings(texts, uploaded_by_stem):
     """図中の参照 `(-xxx-xx)` の一覧を表示する（一覧の組み立ては `check.related_drawings()`）。Returns: 参照のリスト。"""
     refs = check.related_drawings(texts, uploaded_by_stem)
     if not refs:
-        st.caption("関連図面（図中の参照 `(-xxx-xx)`）はありません。")
+        st.caption("参照図面（図面中にある参照図面）はありません。")
         return []
     st.markdown('\n'.join(check.related_drawing_lines(refs)))
     return refs
@@ -158,7 +158,7 @@ def _related_drawings(texts, uploaded_by_stem):
 def _render_drawing_section(result, files_405, files_393):
     """「図面の確認」: 入力ファイル図面を種別のタイトル付きの開閉枠で表示する。
     展開接続図を選ぶと、ケーブル番号を1つ選べる（関連する一覧表・線番設定表・製作図・展開接続図を並べて、関連する文字を記号の色で示す）。
-    展開接続図の図中の参照 `(-xxx-xx)` は「関連図面」として一覧し、入力ファイルに一致する図面は開閉枠で表示できる。"""
+    展開接続図の図中の参照 `(-xxx-xx)` は「参照図面」として一覧し、入力ファイルに一致する図面は開閉枠で表示できる。"""
     options = check.drawing_options(files_405, files_393)
     if not options:
         return

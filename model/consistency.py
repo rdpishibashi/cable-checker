@@ -5,7 +5,8 @@
   - `patterns`: 図番パターンの解決（セットの中で行う: 製作図・線番設定表のパターンは 393 のセット、接続図パターンと図中の参照は 405 のセット）
   - `checks/`: 項目グループごとの照合 — `correspondence`（図面の対応）・`terminal`（端末のユニット・モジュール・機器符号）・`cable`（種類・サイズ・芯数）・`wire`（線番・PIN・色）。
     共通の部品は `cell`（セル）・`keys`（比較用の鍵）・`occurrences`（展開接続図の出現の選択）・`context`（文脈とチェーン）・`items`（項目と根拠の語）
-  - このモジュール: `check_consistency(drawings)`（一覧表の行ごとに全項目を評価して結果を作る）・`run_check`（解析 → 照合 → ケーブル番号の比較をまとめる）・`drawing_relations`
+  - このモジュール: `check_consistency(drawings)`（一覧表の行ごとに全項目を評価して結果を作る）・`drawing_relations`
+  - 解析 → 照合 → ケーブル番号の比較をまとめる `run_check` は `controller/check.py`（画面の操作）
 `check_consistency()` は dict だけを受け取るので、合成データでそのままテストできる。
 
 照合の定義（記号・項目・根拠）は docs/CONSISTENCY_CHECK.md が正。チェーンは
@@ -25,7 +26,6 @@
 """
 
 from . import highlights
-from .cable_compare import compare_extracts
 from .cell_values import item_column, values as _values
 from .checks.cable import count_cells, size_cell
 from .checks.cell import Cell, fab_text_cell
@@ -35,23 +35,9 @@ from .checks.items import ITEM_COLUMNS, item_label
 from .checks.occurrences import is_single_multicore, pick_occurrence, schematic_names
 from .checks.terminal import near_text_hints, terminal_cells
 from .checks.wire import belongs_to_other_occurrence, wire_cells
-from .drawing_analysis import analyze_uploads
-from .drawing_kinds import KIND_REF, SET_393, SET_405
+from .drawing_kinds import KIND_REF, SET_405
 from .patterns import pattern_resolutions
 from .symbols import NA, NG, UNREAD, worst as _worst
-
-def run_check(items_405, items_393, progress=None):
-    """解析（`analyze_uploads`）→ 照合（`check_consistency`）→ ケーブル番号の比較（`compare_extracts`）をまとめて行う。
-
-    Returns:
-        (check_consistency() の戻り値に 'extracts'（抽出結果）と 'compare'（`compare_extracts()` の戻り値）を足したもの, エラーのリスト)
-    """
-    drawings, extracts, errors = analyze_uploads(items_405, items_393, progress)
-    result = check_consistency(drawings)
-    result['extracts'] = extracts
-    result['compare'] = compare_extracts(extracts[SET_405], extracts[SET_393])
-    return result, errors
-
 
 def _wire_selection(row, ch, siblings):
     """この行が線番設定表と比べる行を決める。Returns: (sel: 選んだ行, mine: この行が線番設定表と比べるケーブルの行, sibling_sel: 同じケーブル番号の別の行が選んだ行)"""

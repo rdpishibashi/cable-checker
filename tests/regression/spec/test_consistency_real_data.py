@@ -29,7 +29,7 @@ import pytest
 
 from model import consistency
 from model.checks.items import ITEM_COLUMNS
-from model.consistency import run_check
+from controller.check import run_check
 from model.symbols import SYMBOLS
 from model.drawing_analysis import analyze_drawing
 from model.patterns import pattern_resolutions

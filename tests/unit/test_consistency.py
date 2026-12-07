@@ -11,6 +11,7 @@ import os
 
 import pytest
 
+from controller import check as controller_check
 from model import consistency as C
 from model import drawing_analysis as DA
 from model import patterns as PT
@@ -1486,11 +1487,11 @@ def test_run_check_adds_extracts_and_the_cable_comparison_to_the_result(monkeypa
     monkeypatch.setattr(DA, 'extract_cables', lambda path, name, doc=None: {
         'drawing_number': os.path.splitext(name)[0], 'title': 'T', 'subtitle': '',
         'cables': [{'cable': 'M39001', 'remark': ''}]})
-    result, errors = C.run_check([(f'{SCH_NAME}.dxf', b'x')], [('EE0001-393-01A.dxf', b'x')])
+    result, errors = controller_check.run_check([(f'{SCH_NAME}.dxf', b'x')], [('EE0001-393-01A.dxf', b'x')])
     assert errors == [] and set(result['extracts']) == {'405', '393'}
     assert [(r['cable'], r['drawings_405'], r['drawings_393']) for r in result['compare']['rows']] == [
         ('M39001', [SCH_NAME], ['EE0001-393-01A'])]
-    result, errors = C.run_check([(f'{SCH_NAME}.dxf', b'x')], [])
+    result, errors = controller_check.run_check([(f'{SCH_NAME}.dxf', b'x')], [])
     assert errors == [] and result['rows'] == [] and result['extracts']['393'] == []
     assert [r['drawings_393'] for r in result['compare']['rows']] == [[]]
     assert result['unused'] == [SCH_NAME]                                  # 一覧表が無いので、どの接続図パターンにも指されない
